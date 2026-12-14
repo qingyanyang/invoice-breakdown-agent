@@ -70,6 +70,13 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          SLACK_ENABLED: ${{ vars.SLACK_ENABLED }}
+          SLACK_TEAM_ID: ${{ vars.SLACK_TEAM_ID }}
+          SLACK_APP_ID: ${{ vars.SLACK_APP_ID }}
+          SLACK_OPERATOR_MAP: ${{ vars.SLACK_OPERATOR_MAP }}
+          SLACK_DEMO_SOURCE_SHA256: ${{ vars.SLACK_DEMO_SOURCE_SHA256 }}
+          SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -80,6 +87,13 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           OPERATOR_TOKENS: ${{ secrets.OPERATOR_TOKENS }}
+          SLACK_ENABLED: ${{ vars.SLACK_ENABLED }}
+          SLACK_TEAM_ID: ${{ vars.SLACK_TEAM_ID }}
+          SLACK_APP_ID: ${{ vars.SLACK_APP_ID }}
+          SLACK_OPERATOR_MAP: ${{ vars.SLACK_OPERATOR_MAP }}
+          SLACK_DEMO_SOURCE_SHA256: ${{ vars.SLACK_DEMO_SOURCE_SHA256 }}
+          SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -87,6 +101,15 @@ jobs:
           if [[ -n "${LLM_API_KEY:-}" ]]; then
             EXTRA_PARAMS+=(--parameters "llmApiKey=${LLM_API_KEY}")
             EXTRA_PARAMS+=(--parameters "enableLlmApiKey=true")
+          fi
+          if [[ "${SLACK_ENABLED:-false}" == "true" ]]; then
+            EXTRA_PARAMS+=(--parameters "enableSlack=true")
+            EXTRA_PARAMS+=(--parameters "slackSigningSecret=${SLACK_SIGNING_SECRET}")
+            EXTRA_PARAMS+=(--parameters "slackBotToken=${SLACK_BOT_TOKEN}")
+            EXTRA_PARAMS+=(--parameters "slackTeamId=${SLACK_TEAM_ID}")
+            EXTRA_PARAMS+=(--parameters "slackAppId=${SLACK_APP_ID}")
+            EXTRA_PARAMS+=(--parameters "slackOperatorMap=${SLACK_OPERATOR_MAP}")
+            EXTRA_PARAMS+=(--parameters "slackDemoSourceSha256=${SLACK_DEMO_SOURCE_SHA256}")
           fi
 
           az deployment group validate \
@@ -101,6 +124,13 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           OPERATOR_TOKENS: ${{ secrets.OPERATOR_TOKENS }}
+          SLACK_ENABLED: ${{ vars.SLACK_ENABLED }}
+          SLACK_TEAM_ID: ${{ vars.SLACK_TEAM_ID }}
+          SLACK_APP_ID: ${{ vars.SLACK_APP_ID }}
+          SLACK_OPERATOR_MAP: ${{ vars.SLACK_OPERATOR_MAP }}
+          SLACK_DEMO_SOURCE_SHA256: ${{ vars.SLACK_DEMO_SOURCE_SHA256 }}
+          SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -112,6 +142,15 @@ jobs:
           if [[ -n "${LLM_API_KEY:-}" ]]; then
             EXTRA_PARAMS+=(--parameters "llmApiKey=${LLM_API_KEY}")
             EXTRA_PARAMS+=(--parameters "enableLlmApiKey=true")
+          fi
+          if [[ "${SLACK_ENABLED:-false}" == "true" ]]; then
+            EXTRA_PARAMS+=(--parameters "enableSlack=true")
+            EXTRA_PARAMS+=(--parameters "slackSigningSecret=${SLACK_SIGNING_SECRET}")
+            EXTRA_PARAMS+=(--parameters "slackBotToken=${SLACK_BOT_TOKEN}")
+            EXTRA_PARAMS+=(--parameters "slackTeamId=${SLACK_TEAM_ID}")
+            EXTRA_PARAMS+=(--parameters "slackAppId=${SLACK_APP_ID}")
+            EXTRA_PARAMS+=(--parameters "slackOperatorMap=${SLACK_OPERATOR_MAP}")
+            EXTRA_PARAMS+=(--parameters "slackDemoSourceSha256=${SLACK_DEMO_SOURCE_SHA256}")
           fi
 
           az deployment group create \

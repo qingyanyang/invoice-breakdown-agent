@@ -43,6 +43,18 @@ param enableLlmApiKey bool = false
 param operatorTokens string = ''
 param enableOperatorTokens bool = false
 
+@secure()
+param slackSigningSecret string = ''
+
+@secure()
+param slackBotToken string = ''
+
+param enableSlack bool = false
+param slackTeamId string = ''
+param slackAppId string = ''
+param slackOperatorMap string = '{}'
+param slackDemoSourceSha256 string = ''
+
 @description('Container listen port.')
 param containerPort int = 8000
 
@@ -102,6 +114,17 @@ var operatorEnv = enableOperatorTokens ? [
   }
 ] : []
 
+var slackSecrets = enableSlack ? [
+  {
+    name: 'slack-signing-secret'
+    value: slackSigningSecret
+  }
+  {
+    name: 'slack-bot-token'
+    value: slackBotToken
+  }
+] : []
+
 var baseEnv = [
   {
     name: 'ENVIRONMENT'
@@ -148,6 +171,42 @@ var llmEnv = enableLlmApiKey ? [
   }
 ] : []
 
+var slackEnv = enableSlack ? [
+  {
+    name: 'SLACK_ENABLED'
+    value: 'true'
+  }
+  {
+    name: 'SLACK_TEAM_ID'
+    value: slackTeamId
+  }
+  {
+    name: 'SLACK_APP_ID'
+    value: slackAppId
+  }
+  {
+    name: 'SLACK_SIGNING_SECRET'
+    secretRef: 'slack-signing-secret'
+  }
+  {
+    name: 'SLACK_BOT_TOKEN'
+    secretRef: 'slack-bot-token'
+  }
+  {
+    name: 'SLACK_OPERATOR_MAP'
+    value: slackOperatorMap
+  }
+  {
+    name: 'SLACK_DEMO_SOURCE_SHA256'
+    value: slackDemoSourceSha256
+  }
+] : [
+  {
+    name: 'SLACK_ENABLED'
+    value: 'false'
+  }
+]
+
 // Option A — single secret owner: Bicep declares ALL app secrets that are in use.
 // Public GHCR: no registries[] credentials (image must be pullable anonymously).
 resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
@@ -176,7 +235,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
           }
         ]
       }
-      secrets: concat(databaseSecret, llmSecret, operatorSecret)
+      secrets: concat(databaseSecret, llmSecret, operatorSecret, slackSecrets)
     }
     template: {
       containers: [
@@ -222,7 +281,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
               timeoutSeconds: 5
             }
           ]
-          env: concat(baseEnv, llmEnv, operatorEnv)
+          env: concat(baseEnv, llmEnv, operatorEnv, slackEnv)
         }
       ]
       scale: {

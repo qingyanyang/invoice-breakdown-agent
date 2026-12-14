@@ -57,6 +57,15 @@ if [[ "$deploy_ca" == "true" ]]; then
   # Optional: LLM_API_KEY
   # No validation required until LLM integration is implemented.
 
+  if [[ "${SLACK_ENABLED:-false}" == "true" ]]; then
+    require_nonempty SLACK_TEAM_ID
+    require_nonempty SLACK_APP_ID
+    require_nonempty SLACK_OPERATOR_MAP
+    require_nonempty SLACK_DEMO_SOURCE_SHA256
+    require_nonempty SLACK_SIGNING_SECRET
+    require_nonempty SLACK_BOT_TOKEN
+  fi
+
 else
   echo "Container App deployment disabled."
 fi

@@ -33,6 +33,29 @@ param operatorTokens string = ''
 @description('Enable the operator token secret when supplied by the deployment environment.')
 param enableOperatorTokens bool = false
 
+@secure()
+@description('Slack request signing secret. Required when Slack integration is enabled.')
+param slackSigningSecret string = ''
+
+@secure()
+@description('Slack bot token. Required when Slack integration is enabled.')
+param slackBotToken string = ''
+
+@description('Enable the Slack Events API worker and webhook configuration.')
+param enableSlack bool = false
+
+@description('Slack workspace ID.')
+param slackTeamId string = ''
+
+@description('Slack app ID.')
+param slackAppId string = ''
+
+@description('JSON mapping of Slack member IDs to existing operator IDs.')
+param slackOperatorMap string = '{}'
+
+@description('Space-separated SHA-256 checksums for approved synthetic Slack workbooks.')
+param slackDemoSourceSha256 string = ''
+
 @description('PostgreSQL schema used by FastAPI / Alembic (Supabase).')
 param postgresSchema string = 'invoice_breakdown'
 
@@ -163,6 +186,13 @@ module containerApp 'modules/container-app.bicep' = if (deployContainerApp) {
     enableLlmApiKey: enableLlmApiKey
     operatorTokens: operatorTokens
     enableOperatorTokens: enableOperatorTokens
+    slackSigningSecret: slackSigningSecret
+    slackBotToken: slackBotToken
+    enableSlack: enableSlack
+    slackTeamId: slackTeamId
+    slackAppId: slackAppId
+    slackOperatorMap: slackOperatorMap
+    slackDemoSourceSha256: slackDemoSourceSha256
     containerCpu: containerCpu
     containerMemory: containerMemory
     minReplicas: minReplicas

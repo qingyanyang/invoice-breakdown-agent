@@ -28,6 +28,13 @@ param enableLlmApiKey = false
 param operatorTokens = readEnvironmentVariable('OPERATOR_TOKENS', '')
 param enableOperatorTokens = !empty(readEnvironmentVariable('OPERATOR_TOKENS', ''))
 param postgresSchema = 'invoice_breakdown'
+param slackSigningSecret = readEnvironmentVariable('SLACK_SIGNING_SECRET', '')
+param slackBotToken = readEnvironmentVariable('SLACK_BOT_TOKEN', '')
+param slackTeamId = readEnvironmentVariable('SLACK_TEAM_ID', '')
+param slackAppId = readEnvironmentVariable('SLACK_APP_ID', '')
+param slackOperatorMap = readEnvironmentVariable('SLACK_OPERATOR_MAP', '{}')
+param slackDemoSourceSha256 = readEnvironmentVariable('SLACK_DEMO_SOURCE_SHA256', '')
+param enableSlack = false
 
 // Phase 1: false — no Container App until a public GHCR image exists.
 // Phase 2: set true + containerImage = 'ghcr.io/qingyanyang/knowledge-intelligence-api:latest'
