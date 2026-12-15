@@ -154,10 +154,6 @@ class FakeSlack:
                 hook, self.before_final_dispatch = self.before_final_dispatch, None
                 await hook()
             return self.ok(channel={"id": payload["channel"][0], "user": USER, "is_im": True})
-        payload = json.loads(request.content)
-        if method == "chat.postMessage":
-            self.messages.append(payload)
-            return self.ok()
         if method == "files.info":
             assert request.headers["Content-Type"].startswith("application/x-www-form-urlencoded")
             file_id = parse_qs(request.content.decode())["file"][0]
@@ -173,6 +169,10 @@ class FakeSlack:
                     "shares": {"private": {shared["channel_id"]: [{"thread_ts": shared["thread_ts"]}]}},
                 })
             return self.ok(file={"id": file_id})
+        payload = json.loads(request.content)
+        if method == "chat.postMessage":
+            self.messages.append(payload)
+            return self.ok()
         if method == "files.completeUploadExternal":
             file_id = payload["files"][0]["id"]
             assert file_id in self.uploads
