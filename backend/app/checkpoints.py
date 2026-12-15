@@ -20,6 +20,7 @@ async def open_checkpointer(config: Settings):
     except ArgumentError:
         raise DatabaseConfigurationError("DATABASE_URL has invalid connection settings") from None
     kwargs["connect_timeout"] = CONNECT_TIMEOUT_SECONDS
+    
     async with await AsyncConnection.connect(
         *args, **kwargs, autocommit=True, prepare_threshold=0, row_factory=dict_row,
     ) as connection:
