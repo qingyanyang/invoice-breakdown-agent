@@ -36,6 +36,9 @@ param postgresSchema string = 'invoice_breakdown'
 @description('External LLM API key. Only used when enableLlmApiKey is true.')
 param llmApiKey string = ''
 
+@description('OpenAI-compatible LLM API base URL.')
+param llmBaseUrl string = 'https://api.openai.com/v1'
+
 @description('When true, declare ACA secret llm-api-key and env LLM_API_KEY. Do not use empty() on @secure() params — ARM cannot reliably test them.')
 param enableLlmApiKey bool = false
 
@@ -171,6 +174,10 @@ var llmEnv = enableLlmApiKey ? [
   {
     name: 'LLM_API_KEY'
     secretRef: 'llm-api-key'
+  }
+  {
+    name: 'LLM_BASE_URL'
+    value: llmBaseUrl
   }
 ] : []
 

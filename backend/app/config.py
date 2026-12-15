@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     postgres_schema: str = "invoice_breakdown"
     cors_allowed_origins: str = "http://localhost:5173"
     llm_api_key: SecretStr | None = None
+    llm_base_url: str = "https://api.openai.com/v1"
     classification_model: str | None = None
     classification_skill_path: Path | None = Path("rules/SKILL.md")
     classification_skill_sha256: str = Field(default=APPROVED_SKILL_SHA256, pattern=r"^[0-9a-f]{64}$")

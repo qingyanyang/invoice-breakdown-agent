@@ -23,6 +23,9 @@ param databaseUrl string = ''
 @description('External LLM API key (optional). Used only when enableLlmApiKey is true. CI: --parameters llmApiKey=... enableLlmApiKey=true')
 param llmApiKey string = ''
 
+@description('OpenAI-compatible LLM API base URL.')
+param llmBaseUrl string = 'https://api.openai.com/v1'
+
 @description('When true, wire ACA secret llm-api-key. Set from deploy scripts when LLM_API_KEY is present — do not derive via empty(secure).')
 param enableLlmApiKey bool = false
 
@@ -186,6 +189,7 @@ module containerApp 'modules/container-app.bicep' = if (deployContainerApp) {
     databaseUrl: databaseUrl
     postgresSchema: postgresSchema
     llmApiKey: llmApiKey
+    llmBaseUrl: llmBaseUrl
     enableLlmApiKey: enableLlmApiKey
     classificationModel: classificationModel
     operatorTokens: operatorTokens

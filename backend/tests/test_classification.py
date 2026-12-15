@@ -358,6 +358,37 @@ async def test_provider_adapter_handles_result_and_failures(monkeypatch, tmp_pat
         assert failure.value.code == ("model_unavailable" if result == "rate_limit" else "invalid_model_proposal")
 
 
+@pytest.mark.anyio
+async def test_deepseek_provider_uses_json_mode_and_compatible_endpoint(monkeypatch, tmp_path):
+    config = Settings(
+        _env_file=None,
+        classification_model="deepseek-chat",
+        llm_api_key=SecretStr("deepseek-key"),
+        llm_base_url="https://api.deepseek.com",
+    )
+    specification = classification_model.read_primary_specification(write_skill(tmp_path))
+
+    def respond(request):
+        assert request.url == "https://api.deepseek.com/chat/completions"
+        payload = json.loads(request.content)
+        assert payload["max_tokens"] == 16384
+        assert "max_completion_tokens" not in payload
+        assert payload["response_format"] == {"type": "json_object"}
+        assert "JSON" in payload["messages"][0]["content"]
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "stop", "message": {"content": '{"rows": []}', "refusal": None},
+        }]})
+
+    client_class = httpx.AsyncClient
+
+    def client_factory(**kwargs):
+        kwargs["transport"] = httpx.MockTransport(respond)
+        return client_class(**kwargs)
+
+    monkeypatch.setattr(classification_model.httpx, "AsyncClient", client_factory)
+    assert (await classification_model.propose(config, specification, {"rows": []})).rows == []
+
+
 @pytest.mark.parametrize("evaluation", [
     "## 20. Historical evaluations\n### Nested case\nSome irrelevant commercial terms.",
     "> **Historical sample:** Use a trade selected for another project.",

@@ -23,6 +23,7 @@ param tags = {
 // PostgreSQL schema for the Invoice Breakdown Agent.
 param databaseUrl = readEnvironmentVariable('DATABASE_URL', '')
 param llmApiKey = readEnvironmentVariable('LLM_API_KEY', '')
+param llmBaseUrl = readEnvironmentVariable('LLM_BASE_URL', 'https://api.openai.com/v1')
 param classificationModel = readEnvironmentVariable('CLASSIFICATION_MODEL', '')
 // Non-secure gate: empty(@secure()) is unreliable in ARM, so scripts/CI set this explicitly.
 param enableLlmApiKey = false
