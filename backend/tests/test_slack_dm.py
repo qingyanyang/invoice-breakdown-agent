@@ -159,7 +159,8 @@ class FakeSlack:
             self.messages.append(payload)
             return self.ok()
         if method == "files.info":
-            file_id = payload["file"]
+            assert request.headers["Content-Type"].startswith("application/x-www-form-urlencoded")
+            file_id = parse_qs(request.content.decode())["file"][0]
             if file_id == "FSOURCE":
                 return self.ok(file={
                     "id": file_id, "mode": "hosted", "user": USER, "name": "test.xlsx",
@@ -206,6 +207,30 @@ async def test_slack_dm_verifies_conversation_with_form_encoded_request():
     config = SlackConfig(TEAM, APP, SECRET, TOKEN, {USER: "alice"}, frozenset())
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         await SlackClient(client, config).verify_dm({"channel": CHANNEL, "user": USER})
+
+
+@pytest.mark.anyio
+async def test_slack_dm_fetches_file_metadata_with_form_encoded_request():
+    source = b"xlsx bytes"
+
+    async def respond(request):
+        if request.url.host == "slack.com":
+            assert request.headers["Content-Type"].startswith("application/x-www-form-urlencoded")
+            assert parse_qs(request.content.decode()) == {"file": ["FSOURCE"]}
+            return httpx.Response(200, json={
+                "ok": True,
+                "file": {
+                    "id": "FSOURCE", "mode": "hosted", "user": USER, "name": "test.xlsx",
+                    "size": len(source), "url_private_download": "https://files.slack.com/private/source",
+                },
+            })
+        assert request.url.host == "files.slack.com"
+        assert request.headers["Authorization"] == "Bearer " + TOKEN
+        return httpx.Response(200, content=source)
+
+    config = SlackConfig(TEAM, APP, SECRET, TOKEN, {USER: "alice"}, frozenset())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        assert await SlackClient(client, config).source("FSOURCE", {"user": USER}) == ("test.xlsx", source)
 
 
 async def drain(slack):

@@ -249,7 +249,7 @@ class SlackClient:
     async def source(self, file_id, binding):
         if not valid(FILE, file_id):
             raise SlackError("slack_invalid_attachment")
-        item = as_dict((await self.api("files.info", file=file_id)).get("file"))
+        item = as_dict((await self.api("files.info", form=True, file=file_id)).get("file"))
         if (
             item.get("id") != file_id or item.get("user") != binding["user"] or item.get("mode") != "hosted"
             or item.get("is_external") or item.get("is_public") or item.get("public_url_shared")
@@ -312,7 +312,7 @@ class SlackClient:
             raise SlackError("slack_file_share_unconfirmed")
 
     async def confirm_file(self, file_id, binding):
-        item = as_dict((await self.api("files.info", file=file_id)).get("file"))
+        item = as_dict((await self.api("files.info", form=True, file=file_id)).get("file"))
         if (
             item.get("id") != file_id or item.get("is_public") or item.get("public_url_shared")
             or item.get("channels") or item.get("groups")
