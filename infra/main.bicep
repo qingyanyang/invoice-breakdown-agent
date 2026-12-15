@@ -26,6 +26,9 @@ param llmApiKey string = ''
 @description('When true, wire ACA secret llm-api-key. Set from deploy scripts when LLM_API_KEY is present — do not derive via empty(secure).')
 param enableLlmApiKey bool = false
 
+@description('OpenAI model used for evidence-based classification. Optional until classification is enabled.')
+param classificationModel string = ''
+
 @secure()
 @description('Optional per-operator bearer token map for the temporary task API.')
 param operatorTokens string = ''
@@ -184,6 +187,7 @@ module containerApp 'modules/container-app.bicep' = if (deployContainerApp) {
     postgresSchema: postgresSchema
     llmApiKey: llmApiKey
     enableLlmApiKey: enableLlmApiKey
+    classificationModel: classificationModel
     operatorTokens: operatorTokens
     enableOperatorTokens: enableOperatorTokens
     slackSigningSecret: slackSigningSecret

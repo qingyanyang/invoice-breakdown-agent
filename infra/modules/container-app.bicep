@@ -39,6 +39,9 @@ param llmApiKey string = ''
 @description('When true, declare ACA secret llm-api-key and env LLM_API_KEY. Do not use empty() on @secure() params — ARM cannot reliably test them.')
 param enableLlmApiKey bool = false
 
+@description('OpenAI model used for evidence-based classification.')
+param classificationModel string = ''
+
 @secure()
 param operatorTokens string = ''
 param enableOperatorTokens bool = false
@@ -171,6 +174,13 @@ var llmEnv = enableLlmApiKey ? [
   }
 ] : []
 
+var classificationEnv = !empty(classificationModel) ? [
+  {
+    name: 'CLASSIFICATION_MODEL'
+    value: classificationModel
+  }
+] : []
+
 var slackEnv = enableSlack ? [
   {
     name: 'SLACK_ENABLED'
@@ -281,7 +291,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
               timeoutSeconds: 5
             }
           ]
-          env: concat(baseEnv, llmEnv, operatorEnv, slackEnv)
+          env: concat(baseEnv, llmEnv, operatorEnv, slackEnv, classificationEnv)
         }
       ]
       scale: {

@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     cors_allowed_origins: str = "http://localhost:5173"
     llm_api_key: SecretStr | None = None
     classification_model: str | None = None
-    classification_skill_path: Path | None = None
+    classification_skill_path: Path | None = Path("rules/SKILL.md")
     classification_skill_sha256: str = Field(default=APPROVED_SKILL_SHA256, pattern=r"^[0-9a-f]{64}$")
     classification_skill_version: str | None = Field(
         default=None, min_length=1, max_length=96, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$",
