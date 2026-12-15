@@ -236,7 +236,9 @@ class SlackClient:
             raise SlackError("slack_workspace_unverified")
 
     async def verify_dm(self, binding):
-        channel = as_dict((await self.api("conversations.info", channel=binding["channel"])).get("channel"))
+        channel = as_dict((await self.api(
+            "conversations.info", form=True, channel=binding["channel"],
+        )).get("channel"))
         if (
             channel.get("id") != binding["channel"] or channel.get("is_im") is not True
             or channel.get("user") != binding["user"] or channel.get("is_ext_shared")

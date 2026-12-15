@@ -24,7 +24,7 @@ from app.outcomes import FailureKind, Rejection
 from app.workflows.pipeline import InvoiceWorkflow, StageRejected
 from app.channels.slack import worker
 from app.channels.slack import store
-from app.channels.slack.protocol import SlackClient, SlackError
+from app.channels.slack.protocol import SlackClient, SlackConfig, SlackError
 from app.channels.slack.worker import process_one
 from app.channels.slack.service import OUT_OF_SCOPE, preview_sheets
 from app.channels.slack.tables import files, inbox, threads
@@ -147,12 +147,14 @@ class FakeSlack:
             file_id = f"FOUT{len(self.staged) + 1}"
             self.staged[file_id] = name
             return self.ok(file_id=file_id, upload_url=f"https://files.slack.com/upload/{file_id}")
-        payload = json.loads(request.content)
         if method == "conversations.info":
+            assert request.headers["Content-Type"].startswith("application/x-www-form-urlencoded")
+            payload = parse_qs(request.content.decode())
             if self.before_final_dispatch and any(self.staged[file_id].endswith(".xlsx") for file_id in self.uploads):
                 hook, self.before_final_dispatch = self.before_final_dispatch, None
                 await hook()
-            return self.ok(channel={"id": payload["channel"], "user": USER, "is_im": True})
+            return self.ok(channel={"id": payload["channel"][0], "user": USER, "is_im": True})
+        payload = json.loads(request.content)
         if method == "chat.postMessage":
             self.messages.append(payload)
             return self.ok()
@@ -189,6 +191,21 @@ class FakeSlack:
             self.shared[file_id] = payload
             return self.ok(files=[{"id": file_id}])
         pytest.fail(f"Unexpected Slack method {method}")
+
+
+@pytest.mark.anyio
+async def test_slack_dm_verifies_conversation_with_form_encoded_request():
+    async def respond(request):
+        assert request.headers["Content-Type"].startswith("application/x-www-form-urlencoded")
+        assert parse_qs(request.content.decode()) == {"channel": [CHANNEL]}
+        return httpx.Response(200, json={
+            "ok": True,
+            "channel": {"id": CHANNEL, "user": USER, "is_im": True},
+        })
+
+    config = SlackConfig(TEAM, APP, SECRET, TOKEN, {USER: "alice"}, frozenset())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        await SlackClient(client, config).verify_dm({"channel": CHANNEL, "user": USER})
 
 
 async def drain(slack):
