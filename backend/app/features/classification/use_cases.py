@@ -221,8 +221,9 @@ async def run_classification(
                 raise ClassificationModelError("invalid_model_proposal") from None
             report = await to_thread.run_sync(build_classification, evidence, proposal, {}, str(proposal_id))
         except (ClassificationEvidenceError, ClassificationModelError) as error:
-            logger.warning("Classification unavailable: %s", error.code)
-            report = failure_report(error.code)
+            detail = getattr(error, "detail", None)
+            logger.warning("Classification unavailable: %s detail=%s", error.code, detail)
+            report = failure_report(error.code, detail)
             proposal = None
         if supplementary is not None:
             report["supplementary_rules"] = supplementary

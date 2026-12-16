@@ -356,6 +356,10 @@ async def test_provider_adapter_handles_result_and_failures(monkeypatch, tmp_pat
         with pytest.raises(classification_model.ClassificationModelError) as failure:
             await classification_model.propose(config, specification, {"rows": []})
         assert failure.value.code == ("model_unavailable" if result == "rate_limit" else "invalid_model_proposal")
+        if result == "rate_limit":
+            assert failure.value.detail == {
+                "kind": "http_status", "status": 429, "response": "sensitive upstream error",
+            }
 
 
 @pytest.mark.anyio
@@ -374,6 +378,7 @@ async def test_deepseek_provider_uses_json_mode_and_compatible_endpoint(monkeypa
         assert payload["max_tokens"] == 16384
         assert "max_completion_tokens" not in payload
         assert payload["response_format"] == {"type": "json_object"}
+        assert payload["thinking"] == {"type": "disabled"}
         assert "JSON" in payload["messages"][0]["content"]
         return httpx.Response(200, json={"choices": [{
             "finish_reason": "stop", "message": {"content": '{"rows": []}', "refusal": None},

@@ -56,8 +56,11 @@ def make_evidence(extraction: dict, report: dict) -> ClassificationEvidence:
         return ClassificationEvidence(extraction, report)
 
 
-def failure_report(code: str) -> dict:
-    return {"status": "failed", "error": code, "questions": [], "assignments": []}
+def failure_report(code: str, detail: dict | None = None) -> dict:
+    report = {"status": "failed", "error": code, "questions": [], "assignments": []}
+    if detail is not None:
+        report["provider_error"] = detail
+    return report
 
 
 def build_classification(

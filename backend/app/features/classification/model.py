@@ -61,8 +61,10 @@ for unallocated rows, and never allocate money. Do not change scope.
 
 
 class ClassificationModelError(ValueError):
-    def __init__(self, code: str):
+    def __init__(self, code: str, detail: dict | None = None):
+        super().__init__(code)
         self.code = code
+        self.detail = detail
 
 
 @dataclass(frozen=True)
@@ -207,6 +209,9 @@ async def propose(settings: Settings, specification: PrimarySpecification, input
         body.update({
             "max_tokens": 16384,
             "response_format": {"type": "json_object"},
+            # Classification is a deterministic structured extraction task.  Do
+            # not spend the provider's latency budget on hidden reasoning.
+            "thinking": {"type": "disabled"},
         })
     else:
         body.update({
@@ -219,9 +224,10 @@ async def propose(settings: Settings, specification: PrimarySpecification, input
                 },
             },
         })
+    provider_timeout = max(1, settings.execution_classification_seconds - 5)
     try:
-        with fail_after(45):
-            async with httpx.AsyncClient(timeout=15, trust_env=False) as client:
+        with fail_after(settings.execution_classification_seconds):
+            async with httpx.AsyncClient(timeout=provider_timeout, trust_env=False) as client:
                 response = await client.post(
                     chat_completions_url(settings.llm_base_url), json=body,
                     headers={"Authorization": f"Bearer {settings.llm_api_key.get_secret_value()}"},
@@ -230,9 +236,29 @@ async def propose(settings: Settings, specification: PrimarySpecification, input
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
         code = "model_unavailable" if status in {408, 429} or status >= 500 else "model_request_rejected"
-        raise ClassificationModelError(code) from None
-    except (httpx.RequestError, TimeoutError):
-        raise ClassificationModelError("model_unavailable") from None
+        body_text = error.response.text[:2000]
+        raise ClassificationModelError(code, {
+            "kind": "http_status",
+            "status": status,
+            "response": body_text,
+        }) from None
+    except httpx.TimeoutException as error:
+        raise ClassificationModelError("model_unavailable", {
+            "kind": "timeout",
+            "type": type(error).__name__,
+            "message": "Classification provider request exceeded its timeout",
+        }) from None
+    except httpx.RequestError as error:
+        raise ClassificationModelError("model_unavailable", {
+            "kind": "request_error",
+            "type": type(error).__name__,
+            "message": str(error)[:500],
+        }) from None
+    except TimeoutError:
+        raise ClassificationModelError("model_unavailable", {
+            "kind": "deadline",
+            "message": "Classification provider request exceeded its execution deadline",
+        }) from None
     try:
         choice = response.json()["choices"][0]
         message = choice["message"]
