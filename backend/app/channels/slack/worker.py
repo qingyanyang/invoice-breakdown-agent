@@ -21,6 +21,10 @@ EVENT_TIMEOUT = 900
 
 
 def core_failure(stage, kind, detail):
+    if isinstance(detail, dict) and detail.get("execution_id") and detail.get("status") in {"failed", "exhausted"}:
+        # A recorded failure replays on every retry: report it rather than a stale control.
+        code = detail.get("failure_code") or f"{stage}_failed"
+        return code, False, notice_for("stage_failed").format(stage=stage, code=code)
     if stage == "answers" and kind in {FailureKind.NOT_FOUND, FailureKind.CONFLICT}:
         return "answer_closed", False, notice_for("answer_closed")
     if kind in {FailureKind.NOT_FOUND, FailureKind.CONFLICT}:
