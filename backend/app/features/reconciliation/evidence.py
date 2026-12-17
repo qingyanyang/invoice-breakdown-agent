@@ -113,6 +113,8 @@ class WorkbookEvidence:
         self.tables: list[list[SourceRow]] = []
         self.candidates: list[ControlCandidate] = []
         self.basis_evidence: dict[Reference, str] = {}
+        # Each table row's cells and mapped columns, for labels written beside the amount.
+        self.row_layout: dict[tuple[str, int], tuple[list[dict], dict[int, str]]] = {}
         indexed_rows = []
         rows_by_sheet = {}
         for sheet in extraction["raw"]["sheets"]:
@@ -145,6 +147,7 @@ class WorkbookEvidence:
                 table_rows = []
                 # A blank row is not evidence that the source scope has ended.
                 for row in rows[start:end]:
+                    self.row_layout[(sheet, row["row"])] = (row["cells"], columns)
                     fields = {
                         columns[cell["column"]]: Reference(sheet, cell["coordinate"])
                         for cell in row["cells"]
@@ -199,7 +202,37 @@ class WorkbookEvidence:
         )
 
     def row_for(self, ref: Reference) -> SourceRow:
-        return self.rows.get(ref) or self.control_rows.get(ref) or SourceRow(ref, "", None, {})
+        return (
+            self.rows.get(ref) or self.control_rows.get(ref) or self.inline_row(ref)
+            or SourceRow(ref, "", None, {})
+        )
+
+    def inline_row(self, ref: Reference) -> SourceRow | None:
+        """An amount labelled beside itself rather than in the description column.
+
+        Estimating exports write footers such as ``Subtotal``, ``Adjustment`` and ``Total``
+        in a column between the description and the amount. The label is the nearest text
+        to the left of the amount, past the description column, in a column that is not a
+        mapped field such as Unit or Rate.
+        """
+        cell = self.cells.get(ref)
+        row_number = re.fullmatch(r"[A-Z]+([0-9]+)", ref.cell)
+        layout = self.row_layout.get((ref.sheet, int(row_number[1]))) if cell and row_number else None
+        if layout is None:
+            return None
+        cells, columns = layout
+        if columns.get(cell["column"]) != "amount":
+            return None
+        description_column = next(column for column, name in columns.items() if name == "description")
+        for other in sorted(cells, key=lambda item: item["column"], reverse=True):
+            if other["column"] >= cell["column"] or other["column"] in columns:
+                continue
+            if other["column"] <= description_column:
+                break
+            text = (other.get("text") or "").strip()
+            if text and not other.get("formula"):
+                return SourceRow(ref, text, Reference(ref.sheet, other["coordinate"]), {"amount": ref})
+        return None
 
 
 def parse_ref(token: str, sheet: str) -> Reference:
@@ -276,6 +309,22 @@ def markup_recipe(formula: str, sheet: str) -> tuple[list[Reference], Reference]
     if recipe is None:
         return None
     return [parse_ref(value, sheet) for value in recipe.groups()[:2] if value], parse_ref(recipe[3], sheet)
+
+
+def group_markup_recipe(formula: str, sheet: str) -> tuple[list[tuple[Reference, int]], Reference, bool] | None:
+    """A subtotal marked up as a whole, as estimating exports write it.
+
+    ``SUM(children)*(1+M)`` states a fractional markup and ``SUM(children)*(1+M/100)``
+    a percentage. The formula itself states which; nothing is inferred from the value.
+    """
+    compact = remove_formula_space(formula)
+    recipe = re.fullmatch(rf"(.+)\*\(1\+({REFERENCE})(/100)?\)", compact)
+    if recipe is None:
+        return None
+    children = additive_references(recipe[1], sheet)
+    if children is None:
+        return None
+    return children, parse_ref(recipe[2], sheet), recipe[3] is not None
 
 
 def quantity_rate_recipe(formula: str, sheet: str) -> set[Reference] | None:
