@@ -1,6 +1,7 @@
 """Accept visual review and release the exact verified candidate."""
 
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -12,14 +13,14 @@ from app.execution import transaction
 from app.features.qa.checks import outcome, qa_version_for
 from app.features.qa.records import (
     approved_for_delivery, current_artifact, current_status, latest_run, previous_files_available,
-    response_body, verify_object,
+    response_body, run_status, verify_object,
 )
 from app.features.qa.tables import workbook_qa_runs
 from app.features.qa.use_cases import QARequest
 from app.features.tasks.upload import XLSX_MEDIA_TYPE
 from app.database import database_for
 from app.features.tasks.use_cases import lock_current_revision, owned_revision
-from app.features.workbooks.use_cases import output_storage
+from app.features.workbooks.use_cases import download_workbook, output_storage
 from app.outcomes import FailureKind, FileContent, UseCaseError
 from app.request_receipts import ReceiptKey, reserve_receipt, save_receipt
 from app.source_storage import StorageError
@@ -54,9 +55,25 @@ async def get_current_run(resources, task_id, operator):
     return inputs, artifact, run
 
 
+INTERNAL_REVIEW_STATUS = "ready_for_internal_review"
+
+
+def internal_review_identity(artifact, run) -> dict:
+    """Binds an uncertified review file to the exact revision, workbook bytes and lightweight run."""
+    return {
+        "revision": artifact["revision"], "expected_artifact_id": str(artifact["artifact_id"]),
+        "expected_qa_id": str(run["id"]), "artifact_sha256": artifact["sha256"],
+    }
+
+
 async def verify_dispatch(task_id, identity, status, resources, operator):
     """Recheck the exact revision and QA evidence under the dispatch guard."""
     _, artifact, run = await get_current_run(resources, task_id, operator)
+    if status == INTERNAL_REVIEW_STATUS:
+        # Uncertified review files carry no candidate or preview; bind them to the reviewed workbook instead.
+        if run_status(run) != status or internal_review_identity(artifact, run) != identity:
+            raise UseCaseError(FailureKind.CONFLICT, "The current artifact or QA run has changed")
+        return
     if (
         artifact["revision"] != identity["revision"] or str(artifact["artifact_id"]) != identity["expected_artifact_id"]
         or str(run["id"]) != identity["expected_qa_id"] or current_status(run["checks"]) != status
@@ -179,3 +196,22 @@ async def download_preview(task_id: UUID, resources, operator: str):
 
 async def download_final(task_id: UUID, resources, operator: str):
     return await download_file(task_id, resources, operator, final=True)
+
+
+async def download_internal_review(task_id: UUID, resources, operator: str):
+    """The generated_awaiting_qa workbook, only while its lightweight QA run is ready for internal review.
+
+    This is the uncertified review workbook, never a delivery candidate: it keeps its awaiting-QA
+    label and its formula results were not recalculated.
+    """
+    _, artifact, run = await get_current_run(resources, task_id, operator)
+    if run_status(run) != INTERNAL_REVIEW_STATUS:
+        raise UseCaseError(FailureKind.CONFLICT, "The current QA run is not ready for internal review")
+    file = await download_workbook(task_id, resources, operator)
+    _, latest, current = await get_current_run(resources, task_id, operator)
+    if (
+        sha256(file.data).hexdigest() != artifact["sha256"]
+        or current["id"] != run["id"] or latest["artifact_id"] != artifact["artifact_id"]
+    ):
+        raise UseCaseError(FailureKind.CONFLICT, "The current artifact or QA run has changed")
+    return file
