@@ -21,6 +21,8 @@ EVENT_TIMEOUT = 900
 
 
 def core_failure(stage, kind, detail):
+    if stage == "answers" and kind in {FailureKind.NOT_FOUND, FailureKind.CONFLICT}:
+        return "answer_closed", False, notice_for("answer_closed")
     if kind in {FailureKind.NOT_FOUND, FailureKind.CONFLICT}:
         return "stale_control", False, notice_for("stale_control")
     if stage == "source" and kind in {

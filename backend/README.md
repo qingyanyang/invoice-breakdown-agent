@@ -761,9 +761,13 @@ and QA checks as the HTTP API.
    DM message. Leave the caption blank for a no-target run, or enter
    `breakdown target 282.54` to exercise GST clarification. Use
    `breakdown target 282.54 ex_gst` when the basis is known.
-2. Answer using the buttons in that upload's thread. A question that
-   requires supporting context provides an `answer <control> <reason>`
-   reply format in the same thread.
+2. Answer using the buttons in that upload's thread. The bot posts one
+   question at a time and notes how many remain. Answering it posts the
+   next one. A question that requires supporting context provides an
+   `answer <control> <reason>` reply format in the same thread. Recorded
+   answers are final. A button for a question that is already answered,
+   or no longer open, replies that the answer cannot be changed. To use a
+   different answer, upload the workbook again to start a new task.
 3. When automated QA passes, open the complete QA preview PDF. Review the
    listed pages for every worksheet and record each worksheet's outcome
    using its buttons. Test that a duplicate click or a reply in another

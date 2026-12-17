@@ -63,6 +63,10 @@ def notice_for(error):
         "delivery_unknown": "Slack 文件发送结果尚未确认（delivery_unknown）。在本任务消息串发送 retry 可核对原上传。",
         "review_preview_incomplete": "审核预览缺页或页码不完整。请重新运行当前工作簿的 QA。",
         "stale_control": "此操作不适用于当前任务或修订。请使用当前问题或预览中的按钮。",
+        "answer_closed": (
+            "此问题已不再等待回答：它已有答案，或任务已更新。已记录的答案不能修改。"
+            "如需更改答案，请重新上传工作簿开始新的任务。"
+        ),
         "empty_file_selection": "请在私聊中单独上传一份合成 .xlsx 文件。",
         "event_deferral_exhausted": "等待重试的时间上限已到。请在原任务消息串发送 retry。",
     }.get(error, "Slack 操作暂未完成。请在原任务消息串发送 retry，或联系管理员。")
@@ -200,9 +204,14 @@ class Conversation:
         return "slack-" + fingerprint([self.task_id, self.event_key, operation, payload])
 
     async def ask(self, stage, questions):
-        for item in questions:
+        # One question at a time: answering it advances the workflow, which asks the next one.
+        # Later questions can depend on earlier answers, and a single open question leaves no
+        # superseded buttons behind.
+        for item in questions[:1]:
             options = item["options"]
             prompt = item["prompt"]
+            if len(questions) > 1:
+                prompt = f"{prompt}\n（回答后将继续下一个问题；当前还有 {len(questions) - 1} 个问题待回答。）"
             if item.get("required_evidence"):
                 prompt += "\n" + item["required_evidence"]
             evidence = list(question_evidence(item.get("evidence", [])))
