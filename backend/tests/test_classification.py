@@ -385,6 +385,8 @@ async def test_deepseek_provider_uses_json_mode_and_compatible_endpoint(monkeypa
         assert payload["response_format"] == {"type": "json_object"}
         assert payload["thinking"] == {"type": "disabled"}
         assert "JSON" in payload["messages"][0]["content"]
+        assert "Do not add reason, rationale, amount" in payload["messages"][0]["content"]
+        assert json.dumps(Proposal.model_json_schema(), ensure_ascii=False) in payload["messages"][0]["content"]
         return httpx.Response(200, json={"choices": [{
             "finish_reason": "stop", "message": {"content": '{"rows": []}', "refusal": None},
         }]})

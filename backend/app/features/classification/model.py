@@ -199,6 +199,13 @@ async def propose(settings: Settings, specification: PrimarySpecification, input
             "The full primary rules still govern.\n" + json.dumps(guidance, ensure_ascii=False)
         )
     deepseek = is_deepseek(settings.llm_base_url)
+    if deepseek:
+        instructions += (
+            "\n\nDeepSeek JSON contract: each item in rows must contain exactly these keys: "
+            "row, trade, trade_evidence, area, glazing_price. Do not add reason, rationale, amount, "
+            "or any other key. The complete JSON Schema is:\n"
+            + json.dumps(Proposal.model_json_schema(), ensure_ascii=False)
+        )
     body = {
         "model": settings.classification_model,
         "messages": [
