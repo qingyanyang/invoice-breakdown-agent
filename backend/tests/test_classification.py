@@ -362,7 +362,9 @@ async def test_provider_adapter_handles_result_and_failures(monkeypatch, tmp_pat
             }
         else:
             assert failure.value.detail["kind"] == "invalid_response"
-            assert failure.value.detail["content"] in {None, '{"rows":[]}'}
+            assert failure.value.detail["content_length"] in {None, len('{"rows":[]}')}
+            assert "content" not in failure.value.detail
+            assert "validation_errors" in failure.value.detail
 
 
 @pytest.mark.anyio

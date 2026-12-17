@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from anyio import fail_after, to_thread
+from pydantic import ValidationError
 
 from app.features.classification.calculate import Proposal
 from app.config import Settings
@@ -273,9 +274,20 @@ async def propose(settings: Settings, specification: PrimarySpecification, input
             raise ValueError("response message was incomplete or refused")
         return Proposal.model_validate_json(content)
     except (KeyError, IndexError, TypeError, ValueError) as error:
+        validation_errors = None
+        if isinstance(error, ValidationError):
+            validation_errors = [
+                {"loc": list(item.get("loc", ())), "type": item.get("type"), "message": item.get("msg")}
+                for item in error.errors()
+            ]
         raise ClassificationModelError("invalid_model_proposal", {
             "kind": "invalid_response",
             "finish_reason": finish_reason,
-            "content": content[:4000] if isinstance(content, str) else None,
-            "validation_error": str(error)[:2000],
+            # Never persist model content or Pydantic input values: the model
+            # response is untrusted and may contain workbook data that must not
+            # leak into an operational diagnostic record.
+            "content_length": len(content) if isinstance(content, str) else None,
+            "content_sha256": hashlib.sha256(content.encode()).hexdigest() if isinstance(content, str) else None,
+            "validation_errors": validation_errors,
+            "message": "Model response failed the proposal contract",
         }) from None
