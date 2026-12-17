@@ -25,6 +25,9 @@ param databaseUrl = readEnvironmentVariable('DATABASE_URL', '')
 param llmApiKey = readEnvironmentVariable('LLM_API_KEY', '')
 param llmBaseUrl = readEnvironmentVariable('LLM_BASE_URL', 'https://api.openai.com/v1')
 param classificationModel = readEnvironmentVariable('CLASSIFICATION_MODEL', '')
+// The demo Container App has no container runtime and is for internal review only:
+// lightweight QA never recalculates, renders or certifies delivery. Other environments default to full.
+param qaMode = 'lightweight'
 // Non-secure gate: empty(@secure()) is unreliable in ARM, so scripts/CI set this explicitly.
 param enableLlmApiKey = false
 param operatorTokens = readEnvironmentVariable('OPERATOR_TOKENS', '')

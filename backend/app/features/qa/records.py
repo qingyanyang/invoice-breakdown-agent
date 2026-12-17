@@ -5,7 +5,9 @@ from hashlib import sha256
 from anyio import fail_after
 from sqlalchemy import select
 
-from app.features.qa.checks import CHECKS, MACHINE_CHECKS, QA_VERSION
+from app.features.qa.checks import (
+    CHECKS, FULL_ONLY_CHECKS, LIGHTWEIGHT_CHECKS, LIGHTWEIGHT_MODE, MACHINE_CHECKS, QA_VERSION, lightweight_record,
+)
 from app.features.qa.tables import workbook_qa_runs
 from app.features.workbooks.layout import metadata
 from app.features.workbooks.use_cases import find_workbook, workbook_inputs
@@ -14,12 +16,26 @@ from app.source_storage import SourceIntegrityError, StorageError, StorageNotFou
 
 
 def current_status(checks: dict) -> str:
+    """The delivery gate. Lightweight checks never pass recalculation, so they stay blocked here."""
     if all(checks[name]["status"] == "passed" for name in CHECKS):
         return "ready_for_delivery"
     if all(checks[name]["status"] == "passed" for name in MACHINE_CHECKS) and (
         checks["owner_visual_review"]["status"] == "not_performed"
     ):
         return "awaiting_visual_review"
+    return "blocked"
+
+
+def run_status(record) -> str:
+    """The reported status: the delivery gate, or internal-review readiness for lightweight runs."""
+    if not lightweight_record(record):
+        return current_status(record["checks"])
+    checks = record["checks"]
+    if (
+        all(checks[name]["status"] == "passed" for name in LIGHTWEIGHT_CHECKS)
+        and all(checks[name]["status"] == "not_performed" for name in FULL_ONLY_CHECKS)
+    ):
+        return "ready_for_internal_review"
     return "blocked"
 
 
@@ -36,7 +52,8 @@ def approved_for_delivery(record) -> bool:
 def retryable(record) -> bool:
     if record is None:
         return True
-    statuses = [record["checks"][name]["status"] for name in MACHINE_CHECKS]
+    required = LIGHTWEIGHT_CHECKS if lightweight_record(record) else MACHINE_CHECKS
+    statuses = [record["checks"][name]["status"] for name in required]
     return record["status"] == "blocked" and "failed" not in statuses and "not_performed" in statuses
 
 
@@ -50,10 +67,10 @@ async def current_artifact(connection, revision, expected=None):
     return inputs, dict(record)
 
 
-async def latest_run(connection, artifact):
+async def latest_run(connection, artifact, qa_version=QA_VERSION):
     result = await connection.execute(
         select(workbook_qa_runs).filter_by(
-            artifact_id=artifact["artifact_id"], artifact_sha256=artifact["sha256"], qa_version=QA_VERSION,
+            artifact_id=artifact["artifact_id"], artifact_sha256=artifact["sha256"], qa_version=qa_version,
         ).order_by(workbook_qa_runs.c.created_at.desc(), workbook_qa_runs.c.id.desc()).limit(1)
     )
     row = result.mappings().one_or_none()
@@ -95,9 +112,10 @@ def summary_in_chinese(inputs):
 
 
 def response_body(record, inputs, artifact):
-    status = current_status(record["checks"])
+    status = run_status(record)
     body = {
         "qa_id": record["id"], "status": status, "qa_version": record["qa_version"],
+        "qa_mode": LIGHTWEIGHT_MODE if lightweight_record(record) else "full",
         "artifact_id": artifact["artifact_id"], "artifact_sha256": artifact["sha256"],
         "revision": artifact["revision"], "allocation_id": artifact["allocation_id"],
         "source_sha256": artifact["source_sha256"], "checks": record["checks"],

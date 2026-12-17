@@ -96,6 +96,11 @@ The Container App is **not** created in Phase 1. To provision it:
    param containerImage = 'ghcr.io/<github-username>/knowledge-intelligence-api:latest'
    ```
 
+   `qaMode` defaults to `full` in `main.bicep`. The demo parameters set
+   `param qaMode = 'lightweight'` because the Container App has no container runtime
+   and the demo is for internal review. Lightweight QA never recalculates formulas,
+   renders previews or certifies delivery. Leave any other environment on `full`.
+
 4. Set GitHub Environment `demo` secret `DATABASE_URL` (Supabase session pooler). `LLM_API_KEY` is optional.
 5. Redeploy infra (`infra-cd` with `confirm_destructive=DEPLOY`, or `bash scripts/infra/deploy.sh`).
 6. **Once (Owner login):** grant the UAMI Blob access (Bicep does not create role assignments — GitHub OIDC is Contributor-only):

@@ -7,17 +7,19 @@ from io import BytesIO
 from zipfile import BadZipFile, ZipFile
 
 
-from app.features.allocation.calculate import ALLOCATION_CONTEXT, AllocationPolicy, allocate
+from app.features.allocation.calculate import (
+    ALLOCATION_CONTEXT, AllocationPolicy, AllocationProblem, allocate, verify_working_scope,
+)
 from app.money import cents
 from app.features.reconciliation.calculate import reconcile
 from app.features.extraction.references import Reference
 from app.features.reconciliation.evidence import numeric
 from app.features.workbooks.layout import ADJUSTMENT, EVIDENCE, SUMMARY, adjustment_sheet, metadata, summary_sheet
 from app.features.workbooks.source import S, SourcePackage, WorkbookProblem, parse
-from app.features.qa.engine import EngineUnavailable
+from app.features.qa.engine import LIGHTWEIGHT_MODE, EngineUnavailable, engine_mode
 from app.features.qa.preview import measure_copy, preview_witnesses, verify_preview
 from app.features.qa.packages import (
-    QAProblem, QABook, candidate_from_calculation, location, render_copy, strip_formula_caches,
+    REVIEW_TEXT, QAProblem, QABook, candidate_from_calculation, location, render_copy, strip_formula_caches,
 )
 
 CHECKS = (
@@ -26,6 +28,31 @@ CHECKS = (
 )
 MACHINE_CHECKS = CHECKS[:-1]
 QA_VERSION = "2"
+
+# Lightweight QA runs in process, without a spreadsheet engine. Its records use their
+# own version so they are never read as, resumed into, or confused with full QA runs.
+LIGHTWEIGHT_QA_VERSION = "lightweight-1"
+LIGHTWEIGHT_CHECKS = (
+    "artifact_integrity", "package_safety", "workbook_structure", "source_preservation",
+    "classification_coverage", "financial_reconciliation",
+)
+# Checks that need recalculation, rendering or rendered pages. Lightweight QA always
+# records them as not performed; they are why lightweight output cannot be delivered.
+FULL_ONLY_CHECKS = ("recalculation", "formula_errors", "preview_coverage", "owner_visual_review")
+FULL_ONLY_DETAILS = {
+    "recalculation": "Lightweight QA does not recalculate formulas. Excel recalculation was not performed.",
+    "formula_errors": "Lightweight QA cannot detect formula errors without recalculation.",
+    "preview_coverage": "Lightweight QA does not render PDF previews. Preview coverage was not measured.",
+    "owner_visual_review": "Visual review requires full QA previews.",
+}
+
+
+def qa_version_for(engine) -> str:
+    return LIGHTWEIGHT_QA_VERSION if engine_mode(engine) == LIGHTWEIGHT_MODE else QA_VERSION
+
+
+def lightweight_record(record) -> bool:
+    return record.get("qa_version") == LIGHTWEIGHT_QA_VERSION
 
 
 @dataclass(frozen=True)
@@ -254,3 +281,90 @@ def review_preview(candidate: bytes, checks: dict, engine) -> QAResult:
         evidence={"engine": rendered.engine, "worksheets": coverage},
     )
     return QAResult(checks, candidate, rendered.data, coverage)
+
+
+def lightweight_default_checks():
+    checks = {name: outcome("not_performed", "This check has not run.") for name in (*CHECKS, *LIGHTWEIGHT_CHECKS)}
+    for name in FULL_ONLY_CHECKS:
+        checks[name] = outcome("not_performed", FULL_ONLY_DETAILS[name], evidence={"qa_mode": LIGHTWEIGHT_MODE})
+    return checks
+
+
+def workbook_structure(book: QABook, inputs: dict, mapped: dict):
+    reports = [SUMMARY, *([ADJUSTMENT] if inputs["allocation"]["mode"] == "target_allocation" else []), EVIDENCE]
+    expected = [*reports, *mapped.values()]
+    if list(book.sheets) != expected:
+        raise QAProblem("The review workbook worksheet inventory differs from the generated report and source sheets.")
+    # The unverified banner must remain until full QA produces a certified candidate.
+    unlabelled = [{"sheet": name} for name in reports[:-1] if book.sheets[name].cells.get("A2", {}).get("text") != REVIEW_TEXT]
+    if unlabelled:
+        raise QAProblem("The review workbook is missing its awaiting-QA label.", unlabelled)
+    return {"worksheets": expected, "review_label": REVIEW_TEXT}
+
+
+def classification_coverage(inputs: dict):
+    with localcontext(ALLOCATION_CONTEXT):
+        try:
+            assignments, working = verify_working_scope(inputs["reconciliation"], inputs["classification"])
+        except AllocationProblem as error:
+            raise QAProblem(error.detail) from None
+        classified = sorted((item.row, item.scope_origin) for item in assignments)
+        allocated = sorted((item["row"], item["scope_origin"]) for item in inputs["allocation"].get("assignments", []))
+        if classified != allocated:
+            raise QAProblem("The approved allocation does not cover exactly the classified working-scope rows.")
+    return {"classified_rows": len(classified), "working_total_exact": str(working)}
+
+
+def without_review_label(book: QABook) -> QABook:
+    # Finance comparison uses the same report templates as full QA, which exclude the label.
+    for name in (SUMMARY, ADJUSTMENT):
+        sheet = book.sheets.get(name)
+        if sheet is not None and sheet.cells.get("A2", {}).get("text") == REVIEW_TEXT:
+            del sheet.cells["A2"]
+    return book
+
+
+def inspect_lightweight(source: bytes, review: bytes, inputs: dict, mapped: dict) -> QAResult:
+    """Deterministic in-process QA. It never recalculates, renders or certifies delivery."""
+    checks = lightweight_default_checks()
+    checks["artifact_integrity"] = outcome(
+        "passed", "The source and review workbook were read with their recorded size and checksum.",
+    )
+    try:
+        book = QABook(review)
+    except QAProblem as error:
+        record_failure(checks, "package_safety", error)
+        return QAResult(checks)
+    checks["package_safety"] = outcome(
+        "passed", "The review workbook reopened as a bounded workbook without macros or live external relationships.",
+    )
+    try:
+        checks["workbook_structure"] = outcome(
+            "passed", "Report and source worksheets are present in the generated order and still labelled as awaiting QA.",
+            evidence=workbook_structure(book, inputs, mapped),
+        )
+    except QAProblem as error:
+        record_failure(checks, "workbook_structure", error)
+    try:
+        evidence = source_preservation(source, review, inputs, mapped, book)
+        checks["source_preservation"] = outcome("passed", "Source cells, formulas and worksheet structure were preserved.", evidence=evidence)
+    except QAProblem as error:
+        record_failure(checks, "source_preservation", error)
+    try:
+        checks["classification_coverage"] = outcome(
+            "passed", "Every approved working-scope row is classified once and allocated.",
+            evidence=classification_coverage(inputs),
+        )
+    except QAProblem as error:
+        record_failure(checks, "classification_coverage", error)
+    try:
+        totals = finance_check(inputs, without_review_label(book), mapped)
+        checks["financial_reconciliation"] = outcome(
+            "passed",
+            "Stored workbook values and formula expressions match a Decimal replay of the approved evidence. "
+            "Formula results were not recalculated.",
+            evidence={**totals, "formula_results": "stored_values_not_recalculated"},
+        )
+    except (WorkbookProblem, QAProblem) as error:
+        record_failure(checks, "financial_reconciliation", error)
+    return QAResult(checks)

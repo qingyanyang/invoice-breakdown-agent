@@ -10,6 +10,7 @@ from pdfminer.pdfpage import PDFPage
 from pdfminer.psexceptions import PSException
 
 from app.features.qa import release as qa_cases
+from app.features.qa.checks import FULL_ONLY_CHECKS, LIGHTWEIGHT_CHECKS
 from app.features.tasks import use_cases as task_cases
 from app.features.tasks.models import CreateTask
 from app.delivery_guard import DeliveryBusy, hold_delivery_guard
@@ -22,6 +23,11 @@ OUT_OF_SCOPE = "此请求超出 Aflux Invoice Breakdown Agent 的工作范围。
 TARGET = re.compile(r"breakdown(?: target ([0-9]{1,16}(?:\.[0-9]{1,2})?)(?: (ex_gst|inc_gst))?)?", re.I)
 REASON = re.compile(r"answer ([a-f0-9]{64}) ([\s\S]{1,800})")
 GST = {"ex_gst": "excluding_gst", "inc_gst": "including_gst", None: "unknown"}
+INTERNAL_REVIEW = (
+    "轻量 QA 检查已通过，仅供内部审核。此工作簿未经完整 QA 认证，不得作为正式交付文件。\n"
+    "未执行：Excel 公式重新计算、基于重新计算的公式错误检测、PDF 预览渲染与覆盖率测量、视觉审核。\n"
+    "待 QA 工作簿（generated_awaiting_qa）可由授权操作员通过任务 API 下载。正式交付需要完整 QA。"
+)
 
 
 def parse_target(text):
@@ -243,9 +249,15 @@ class Conversation:
             await self.request_review(qa)
         elif qa["status"] == "ready_for_delivery":
             await self.deliver(qa)
+        elif qa["status"] == "ready_for_internal_review":
+            # Text only: lightweight output is never dispatched as a Slack file.
+            passed = ", ".join(name for name in LIGHTWEIGHT_CHECKS if qa["checks"][name]["status"] == "passed")
+            await self.tell(f"{INTERNAL_REVIEW}\n已通过：{passed}"[:2600])
         else:
+            # Lightweight QA never performs the full-only checks; list only what it could act on.
+            skipped = set(FULL_ONLY_CHECKS) if qa.get("qa_mode") == "lightweight" else {"owner_visual_review"}
             failures = [f"{name} · {check['detail']}" for name, check in qa["checks"].items()
-                        if check["status"] in {"failed", "not_performed"} and name != "owner_visual_review"]
+                        if check["status"] in {"failed", "not_performed"} and name not in skipped]
             if qa["checks"]["owner_visual_review"]["status"] == "failed":
                 failures.append("owner_visual_review · 工作簿视觉审核未通过")
             await self.tell("QA 阻止交付。\n" + "\n".join(failures)[:2600])

@@ -20,7 +20,7 @@ from app.features.qa.routes import router as delivery_router
 from app.features.tasks.execution_routes import router as execution_router
 from app.features.extraction.routes import router as extraction_router
 from app.operators import operator_credentials
-from app.features.qa.engine import QAEngine
+from app.features.qa.engine import LightweightQAEngine, QAEngine
 from app.features.reconciliation.routes import router as reconciliation_router
 from app.channels.slack.protocol import SlackConfig
 from app.channels.slack.routes import router as slack_router
@@ -54,7 +54,10 @@ async def lifespan(app: FastAPI):
     app.state.output_storage = None
     app.state.workbook_limiter = CapacityLimiter(1)
     app.state.qa_limiter = CapacityLimiter(1)
-    app.state.qa_engine = QAEngine(settings.qa_docker_runtime, settings.qa_worker_image)
+    app.state.qa_engine = (
+        LightweightQAEngine() if settings.qa_mode == "lightweight"
+        else QAEngine(settings.qa_docker_runtime, settings.qa_worker_image)
+    )
     try:
         app.state.operator_credentials = operator_credentials(settings.operator_tokens)
     except ValueError as error:
