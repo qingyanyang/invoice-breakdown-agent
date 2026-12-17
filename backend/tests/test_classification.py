@@ -360,6 +360,9 @@ async def test_provider_adapter_handles_result_and_failures(monkeypatch, tmp_pat
             assert failure.value.detail == {
                 "kind": "http_status", "status": 429, "response": "sensitive upstream error",
             }
+        else:
+            assert failure.value.detail["kind"] == "invalid_response"
+            assert failure.value.detail["content"] in {None, '{"rows":[]}'}
 
 
 @pytest.mark.anyio

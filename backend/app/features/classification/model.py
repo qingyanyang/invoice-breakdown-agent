@@ -259,14 +259,23 @@ async def propose(settings: Settings, specification: PrimarySpecification, input
             "kind": "deadline",
             "message": "Classification provider request exceeded its execution deadline",
         }) from None
+    content = None
+    finish_reason = None
     try:
         choice = response.json()["choices"][0]
+        finish_reason = choice.get("finish_reason") if isinstance(choice, dict) else None
         message = choice["message"]
+        content = message.get("content") if isinstance(message, dict) else None
         if (
-            choice["finish_reason"] != "stop" or not isinstance(message, dict)
-            or message.get("refusal") is not None or not isinstance(message.get("content"), str)
+            finish_reason != "stop" or not isinstance(message, dict)
+            or message.get("refusal") is not None or not isinstance(content, str)
         ):
-            raise ValueError
-        return Proposal.model_validate_json(message["content"])
-    except (KeyError, IndexError, TypeError, ValueError):
-        raise ClassificationModelError("invalid_model_proposal") from None
+            raise ValueError("response message was incomplete or refused")
+        return Proposal.model_validate_json(content)
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise ClassificationModelError("invalid_model_proposal", {
+            "kind": "invalid_response",
+            "finish_reason": finish_reason,
+            "content": content[:4000] if isinstance(content, str) else None,
+            "validation_error": str(error)[:2000],
+        }) from None
