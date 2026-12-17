@@ -47,6 +47,12 @@ jobs:
           inlineScript: |
             az bicep build --file infra/main.bicep
 
+      - name: Build demo parameters
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            az bicep build-params --file infra/parameters/demo.bicepparam --stdout > /dev/null
+
       - name: Lint bootstrap template
         uses: azure/cli@v2
         with:

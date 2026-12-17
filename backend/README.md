@@ -565,6 +565,38 @@ candidate if the worker identity agrees. A changed worker version or
 image restarts recalculation and rendering. Changes to the workbook,
 candidate, or QA checks require current evidence and owner approval.
 
+### Lightweight QA (internal review only)
+
+Set `QA_MODE=lightweight` where no container runtime is available, such
+as the Azure API container. The default is `QA_MODE=full`, the isolated
+LibreOffice worker above, which is the only mode that can certify
+delivery. Lightweight QA runs in the API process and needs no Docker,
+LibreOffice, or OCI runtime. It is not equivalent to full QA.
+
+It checks deterministically, without changing the workbook:
+artifact integrity, package safety (no macros or live external links),
+workbook structure and the awaiting-QA label, source preservation,
+classification and allocation coverage, and financial reconciliation.
+The reconciliation reads stored cell values and formula expressions and
+compares them with a Decimal replay of the approved evidence. Formula
+results are not recalculated. `recalculation`, `formula_errors`,
+`preview_coverage`, and `owner_visual_review` are always recorded as
+`not_performed`.
+
+A passing run reports `status: ready_for_internal_review` and
+`qa_mode: lightweight`. The stored run stays `blocked` for the delivery gate.
+It produces no candidate or preview, accepts no visual review, and
+`/delivery/download` is refused. Operators can review the
+`generated_awaiting_qa` workbook from `/workbook/download`. Slack replies
+with text only. It says lightweight checks passed but full Excel
+recalculation and visual QA were not performed, and it sends no file.
+
+Lightweight runs use their own `qa_version` (`lightweight-1`). The QA mode,
+version, and engine identity are part of the execution fingerprint, so
+switching modes never resumes or reuses the other mode's run. A run
+that could not perform a required lightweight check is retryable. A run
+with a failed check stays blocked.
+
 ## Execution, idempotency and recovery
 
 Run the explicit migration to `0012_execution_recovery` before using

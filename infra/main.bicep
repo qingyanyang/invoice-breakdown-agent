@@ -32,6 +32,13 @@ param enableLlmApiKey bool = false
 @description('OpenAI model used for evidence-based classification. Optional until classification is enabled.')
 param classificationModel string = ''
 
+@allowed([
+  'full'
+  'lightweight'
+])
+@description('Workbook QA mode. full: isolated LibreOffice worker, the only mode that can certify delivery. lightweight: in-process checks for internal review only; never certifies delivery.')
+param qaMode string = 'full'
+
 @secure()
 @description('Optional per-operator bearer token map for the temporary task API.')
 param operatorTokens string = ''
@@ -192,6 +199,7 @@ module containerApp 'modules/container-app.bicep' = if (deployContainerApp) {
     llmBaseUrl: llmBaseUrl
     enableLlmApiKey: enableLlmApiKey
     classificationModel: classificationModel
+    qaMode: qaMode
     operatorTokens: operatorTokens
     enableOperatorTokens: enableOperatorTokens
     slackSigningSecret: slackSigningSecret

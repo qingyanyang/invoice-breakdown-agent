@@ -1,4 +1,9 @@
-"""Invoke a confined, locally installed OCI image with no network or host mounts."""
+"""QA engine adapters.
+
+``QAEngine`` invokes a confined, locally installed OCI image with no network or
+host mounts (full QA). ``LightweightQAEngine`` runs no spreadsheet engine at all:
+it selects the in-process lightweight inspection, which can never certify delivery.
+"""
 
 import json
 import re
@@ -6,12 +11,17 @@ import struct
 import subprocess
 from dataclasses import dataclass
 from time import monotonic
+from typing import ClassVar, Literal, Protocol
 from uuid import uuid4
 
 from app.features.workbooks.source import MAX_OUTPUT_BYTES
 
 IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,254}")
 IMAGE_ID = re.compile(r"(?:sha256:)?[0-9a-f]{64}")
+
+FULL_MODE = "full"
+LIGHTWEIGHT_MODE = "lightweight"
+LIGHTWEIGHT_ENGINE = "in-process lightweight inspection 1"
 
 
 class EngineUnavailable(Exception):
@@ -24,10 +34,40 @@ class EngineResult:
     engine: str
 
 
+class WorkbookQAEngine(Protocol):
+    """The seam between QA orchestration and whatever performs workbook QA."""
+
+    mode: Literal["full", "lightweight"]
+
+    def run(self, operation: str, data: bytes) -> EngineResult: ...
+
+    def identity(self) -> list[str | None]:
+        """Stable material that distinguishes this engine in execution fingerprints."""
+
+
+def engine_mode(engine) -> str:
+    return getattr(engine, "mode", FULL_MODE)
+
+
+@dataclass(frozen=True)
+class LightweightQAEngine:
+    mode: ClassVar[str] = LIGHTWEIGHT_MODE
+
+    def run(self, operation: str, data: bytes, *, deadline: float | None = None) -> EngineResult:
+        raise EngineUnavailable("Lightweight QA does not run a spreadsheet engine.")
+
+    def identity(self) -> list[str | None]:
+        return [LIGHTWEIGHT_MODE, LIGHTWEIGHT_ENGINE]
+
+
 @dataclass(frozen=True)
 class QAEngine:
     runtime: str
     image: str | None
+    mode: ClassVar[str] = FULL_MODE
+
+    def identity(self) -> list[str | None]:
+        return [self.image, self.runtime]
 
     def run(self, operation: str, data: bytes, *, deadline: float | None = None) -> EngineResult:
         if not self.image or not IMAGE_NAME.fullmatch(self.image):

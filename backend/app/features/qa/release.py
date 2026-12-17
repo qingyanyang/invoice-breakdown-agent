@@ -9,7 +9,7 @@ from sqlalchemy import update
 
 from app.delivery_guard import guard_delivery_inputs
 from app.execution import transaction
-from app.features.qa.checks import outcome
+from app.features.qa.checks import outcome, qa_version_for
 from app.features.qa.records import (
     approved_for_delivery, current_artifact, current_status, latest_run, previous_files_available,
     response_body, verify_object,
@@ -43,12 +43,12 @@ class VisualReview(QARequest):
     sheets: list[SheetReview] = Field(min_length=1, max_length=103)
 
 
-async def get_current_run(engine, task_id, operator):
-    async with transaction(engine) as connection:
+async def get_current_run(resources, task_id, operator):
+    async with transaction(database_for(resources)) as connection:
         revision = await owned_revision(connection, task_id, operator)
         revision = await lock_current_revision(connection, task_id, operator, revision["revision"])
         inputs, artifact = await current_artifact(connection, revision)
-        run = await latest_run(connection, artifact)
+        run = await latest_run(connection, artifact, qa_version_for(resources.qa_engine))
         if run is None:
             raise UseCaseError(FailureKind.NOT_FOUND, "No QA is recorded for the current review workbook")
     return inputs, artifact, run
@@ -56,7 +56,7 @@ async def get_current_run(engine, task_id, operator):
 
 async def verify_dispatch(task_id, identity, status, resources, operator):
     """Recheck the exact revision and QA evidence under the dispatch guard."""
-    _, artifact, run = await get_current_run(database_for(resources), task_id, operator)
+    _, artifact, run = await get_current_run(resources, task_id, operator)
     if (
         artifact["revision"] != identity["revision"] or str(artifact["artifact_id"]) != identity["expected_artifact_id"]
         or str(run["id"]) != identity["expected_qa_id"] or current_status(run["checks"]) != status
@@ -68,7 +68,7 @@ async def verify_dispatch(task_id, identity, status, resources, operator):
 
 
 async def read_qa(task_id: UUID, resources, operator: str):
-    inputs, artifact, run = await get_current_run(database_for(resources), task_id, operator)
+    inputs, artifact, run = await get_current_run(resources, task_id, operator)
     if approved_for_delivery(run):
         try:
             if not await previous_files_available(resources, output_storage(resources), run):
@@ -89,7 +89,7 @@ async def accept_visual_review(
     async def review_inputs(connection):
         revision = await lock_current_revision(connection, task_id, operator, payload.expected_revision)
         inputs, artifact = await current_artifact(connection, revision, payload.expected_artifact_id)
-        run = await latest_run(connection, artifact)
+        run = await latest_run(connection, artifact, qa_version_for(resources.qa_engine))
         if run is None or run["id"] != payload.expected_qa_id:
             raise UseCaseError(FailureKind.CONFLICT, "This QA run is no longer waiting for visual review")
         return inputs, artifact, run
@@ -151,8 +151,7 @@ def require_visual_review(run, payload):
 
 
 async def download_file(task_id, resources, operator, *, final):
-    engine = database_for(resources)
-    _, artifact, run = await get_current_run(engine, task_id, operator)
+    _, artifact, run = await get_current_run(resources, task_id, operator)
     status = current_status(run["checks"])
     if final and not approved_for_delivery(run):
         raise UseCaseError(FailureKind.CONFLICT, "Every required check and owner visual approval must pass before delivery")
@@ -165,7 +164,7 @@ async def download_file(task_id, resources, operator, *, final):
             await verify_object(resources, output_storage(resources), run["preview"])
     except StorageError:
         raise UseCaseError(FailureKind.UNAVAILABLE, "The approved candidate or preview failed its storage integrity check") from None
-    _, current_artifact_row, current = await get_current_run(engine, task_id, operator)
+    _, current_artifact_row, current = await get_current_run(resources, task_id, operator)
     if current["id"] != run["id"] or current_artifact_row["artifact_id"] != artifact["artifact_id"]:
         raise UseCaseError(FailureKind.CONFLICT, "The current artifact or QA run has changed")
     if final and not approved_for_delivery(current):

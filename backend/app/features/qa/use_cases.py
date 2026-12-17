@@ -16,11 +16,14 @@ from app.execution import (
     ExecutionFailure, acquire, claim, executing, fence, object_may_be_discarded, register_object, settle,
     write_registered_object,
 )
-from app.features.qa.checks import MACHINE_CHECKS, QA_VERSION, QAResult, default_checks, inspect_workbook, outcome, review_preview
-from app.features.qa.engine import EngineUnavailable, QAEngine
+from app.features.qa.checks import (
+    MACHINE_CHECKS, QAResult, default_checks, inspect_lightweight, inspect_workbook, lightweight_default_checks,
+    outcome, qa_version_for, review_preview,
+)
+from app.features.qa.engine import LIGHTWEIGHT_MODE, EngineUnavailable, QAEngine, engine_mode
 from app.features.qa.records import (
     current_artifact, current_status, latest_run, previous_files_available, response_body, retryable,
-    stored_file, verify_object,
+    run_status, stored_file, verify_object,
 )
 from app.features.qa.tables import workbook_qa_runs
 from app.source_storage import SourceAlreadyExists, SourceIntegrityError, StorageError, StorageNotFound
@@ -49,6 +52,12 @@ def accounting_evidence(inputs):
     }
 
 
+def engine_fingerprint(engine) -> list:
+    """Mode, record version and engine identity, so each mode and engine has its own execution."""
+    identity = engine.identity() if hasattr(engine, "identity") else [settings.qa_worker_image, settings.qa_docker_runtime]
+    return [engine_mode(engine), qa_version_for(engine), *identity]
+
+
 class BoundedQAWorker:
     def __init__(self, engine, deadline):
         self.engine = engine
@@ -63,7 +72,8 @@ class BoundedQAWorker:
 
 
 async def compute_qa(resources, inputs, artifact, previous, attempt) -> QAResult:
-    checks = default_checks()
+    lightweight = engine_mode(resources.qa_engine) == LIGHTWEIGHT_MODE
+    checks = lightweight_default_checks() if lightweight else default_checks()
     try:
         output = output_storage(resources)
         with fail_after(25):
@@ -78,6 +88,11 @@ async def compute_qa(resources, inputs, artifact, previous, attempt) -> QAResult
     except (StorageError, UseCaseError, TimeoutError):
         checks["artifact_integrity"] = outcome("not_performed", "Private workbook storage is unavailable.")
         return QAResult(checks)
+
+    mapping = {item["original"]: item["copied"] for item in artifact["report"]["source_sheets"]}
+    if lightweight:
+        async with resources.qa_limiter:
+            return await resources.qa_worker.run(inspect_lightweight, source, generated, accounting_evidence(inputs), mapping)
 
     engine = BoundedQAWorker(resources.qa_engine, attempt.monotonic_deadline)
     async with resources.qa_limiter:
@@ -95,7 +110,6 @@ async def compute_qa(resources, inputs, artifact, previous, attempt) -> QAResult
                 resumed = await resources.qa_worker.run(review_preview, candidate, dict(previous["checks"]), engine)
                 if not resumed.engine_changed:
                     return resumed
-        mapping = {item["original"]: item["copied"] for item in artifact["report"]["source_sheets"]}
         return await resources.qa_worker.run(inspect_workbook, source, generated, accounting_evidence(inputs), mapping, engine)
 
 
@@ -113,20 +127,21 @@ async def discard_unreferenced_qa(engine, storage, task_id, key):
     return True
 
 
-async def last_reviewable_run_id(connection, artifact):
+async def last_reviewable_run_id(connection, artifact, qa_version):
     return await connection.scalar(select(workbook_qa_runs.c.id).filter_by(
-        artifact_id=artifact["artifact_id"], artifact_sha256=artifact["sha256"], qa_version=QA_VERSION,
+        artifact_id=artifact["artifact_id"], artifact_sha256=artifact["sha256"], qa_version=qa_version,
     ).where(workbook_qa_runs.c.status.in_(("awaiting_visual_review", "ready_for_delivery")))
       .order_by(workbook_qa_runs.c.created_at.desc(), workbook_qa_runs.c.id.desc()).limit(1))
 
 
 async def start_qa(task_id: UUID, payload: QARequest, resources, operator: str):
     engine = database_for(resources)
+    qa_version = qa_version_for(resources.qa_engine)
 
     async def snapshot(connection):
         revision = await lock_current_revision(connection, task_id, operator, payload.expected_revision)
         inputs, artifact = await current_artifact(connection, revision, payload.expected_artifact_id)
-        return inputs, artifact, await latest_run(connection, artifact)
+        return inputs, artifact, await latest_run(connection, artifact, qa_version)
 
     for _ in range(3):
         async with transaction(engine) as connection:
@@ -156,11 +171,10 @@ async def start_qa(task_id: UUID, payload: QARequest, resources, operator: str):
                 return None, None
             # Stable identity across partial runs, with a fresh budget after a
             # previously reviewable artifact needs storage repair.
-            repair = await last_reviewable_run_id(connection, latest)
+            repair = await last_reviewable_run_id(connection, latest, qa_version)
             attempt = await claim(
                 connection, current.revision, operator, "workbook_qa",
-                [latest["artifact_id"], latest["sha256"], QA_VERSION, repair,
-                 settings.qa_worker_image, settings.qa_docker_runtime],
+                [latest["artifact_id"], latest["sha256"], repair, *engine_fingerprint(resources.qa_engine)],
                 settings.execution_qa_seconds,
             )
             return None, attempt
@@ -226,14 +240,15 @@ async def start_qa(task_id: UUID, payload: QARequest, resources, operator: str):
                 await guard_delivery_inputs(connection, task_id)
                 values = {
                     "id": run_id, "artifact_id": latest["artifact_id"], "artifact_sha256": latest["sha256"],
-                    "qa_version": QA_VERSION, "status": current_status(computed.checks), "checks": computed.checks,
+                    "qa_version": qa_version, "status": current_status(computed.checks), "checks": computed.checks,
                     "candidate": candidate, "preview": preview,
                 }
                 result = await connection.execute(insert(workbook_qa_runs).values(values).returning(workbook_qa_runs))
-                recorded = {"status": values["status"], "qa_id": run_id, "artifact_id": latest["artifact_id"]}
+                reported = run_status(values)
+                recorded = {"status": reported, "qa_id": run_id, "artifact_id": latest["artifact_id"]}
                 if retryable(values):
                     await settle(connection, attempt, "retryable", "qa_dependency_unavailable", result=recorded)
-                elif values["status"] == "blocked":
+                elif reported == "blocked":
                     await settle(connection, attempt, "blocked", "qa_check_failed", result=recorded)
                 else:
                     await settle(connection, attempt, "succeeded", result=recorded)

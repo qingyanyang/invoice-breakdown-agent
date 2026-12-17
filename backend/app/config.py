@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,6 +24,9 @@ class Settings(BaseSettings):
     )
     classification_rules_archive: Path | None = None
     classification_codex_path: Path | None = None
+    # full: isolated LibreOffice worker; the only mode that can certify delivery.
+    # lightweight: in-process checks for internal review; never certifies delivery.
+    qa_mode: Literal["full", "lightweight"] = "full"
     qa_worker_image: str | None = None
     qa_docker_runtime: str = "docker"
     operator_tokens: SecretStr | None = None

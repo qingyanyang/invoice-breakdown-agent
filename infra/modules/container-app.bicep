@@ -45,6 +45,13 @@ param enableLlmApiKey bool = false
 @description('OpenAI model used for evidence-based classification.')
 param classificationModel string = ''
 
+@allowed([
+  'full'
+  'lightweight'
+])
+@description('Workbook QA mode. full: isolated LibreOffice worker, the only mode that can certify delivery. lightweight: in-process checks for internal review only; never certifies delivery.')
+param qaMode string = 'full'
+
 @secure()
 param operatorTokens string = ''
 param enableOperatorTokens bool = false
@@ -167,6 +174,10 @@ var baseEnv = [
   {
     name: 'CORS_ALLOWED_ORIGINS'
     value: corsAllowedOrigins
+  }
+  {
+    name: 'QA_MODE'
+    value: qaMode
   }
 ]
 
