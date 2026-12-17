@@ -83,3 +83,19 @@ def test_closed_answer_buttons_explain_that_answers_are_final(kind):
 
     # Other stages keep the generic stale-control notice.
     assert core_failure("qa", kind, None)[0] == "stale_control"
+
+
+@pytest.mark.parametrize("stage", ["classification", "answers"])
+@pytest.mark.parametrize("kind,status", [(FailureKind.CONFLICT, "failed"), (FailureKind.UNAVAILABLE, "exhausted")])
+def test_recorded_stage_failure_names_the_stage_not_a_stale_button(stage, kind, status):
+    detail = {"execution_id": "e1", "status": status, "failure_code": "invalid_trade_evidence"}
+    code, retryable, notice = core_failure(stage, kind, detail)
+    assert code == "invalid_trade_evidence" and retryable is False
+    assert f"{stage} · invalid_trade_evidence" in notice and "重新上传" in notice
+    assert notice != notice_for("stale_control")
+
+
+def test_conflicts_without_a_recorded_failure_stay_stale():
+    assert core_failure("classification", FailureKind.CONFLICT, "Current source or reconciliation has changed")[0] == (
+        "stale_control"
+    )

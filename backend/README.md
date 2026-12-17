@@ -384,6 +384,13 @@ contamination remains unperformed.
 Classification carries forward the exact signed amount of each reconciled
 row and keeps a single coverage entry per row. The code checks the model's
 references and trade labels, row coverage and amount conservation.
+A row may cite its own labelled cells, its table headers and the labels of
+every group that encloses it in the reconciled hierarchy. When the model
+cites any other cell, repeats a citation or proposes a trade without citing
+the row's description, that row's proposed trade is discarded and the owner
+is asked to choose its trade; other rows continue. The report lists each
+discarded proposal under `rejected_model_evidence`. A proposal that misses
+or invents rows still fails the whole classification.
 The review rationale quotes a cited current source cell and identifies the
 model's proposed trade or request for clarification. Cached reports and
 historical receipts omit legacy, model-written rationales. Recorded
@@ -782,6 +789,10 @@ and QA checks as the HTTP API.
    For `delivery_unknown`, the adapter checks the stored
    Slack file ID. If its destination and share remain unconfirmed, ask the
    test workspace administrator to inspect that original upload.
+   When a stage has already failed and been recorded, the bot names the
+   stage and failure code (for example `classification ·
+   invalid_trade_evidence`). Retrying replays the recorded failure, so
+   upload the workbook again to start a new task.
 
 Delivery of previews and verified workbooks is limited to the authenticated
 requester in the original DM thread. Group messages and external workspaces

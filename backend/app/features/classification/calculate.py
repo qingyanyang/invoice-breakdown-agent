@@ -1,5 +1,6 @@
 """Validate classification proposals and carry source money into assignments."""
 
+import logging
 from decimal import Decimal, localcontext
 from enum import StrEnum
 from uuid import NAMESPACE_URL, uuid5
@@ -12,8 +13,9 @@ from app.features.classification.evidence import (
 from app.money import cents
 from app.features.reconciliation.evidence import clean
 
-CLASSIFIER_VERSION = "3"
+CLASSIFIER_VERSION = "4"
 ADDITIONAL = "Additional Items"
+logger = logging.getLogger(__name__)
 
 
 class Trade(StrEnum):
@@ -70,16 +72,29 @@ def build_classification(
     if len(sources) != len(proposal.rows) or sources.keys() != evidence.rows.keys():
         raise ClassificationEvidenceError("proposal_coverage_mismatch")
 
+    rejected = []
     for key, proposed in sources.items():
         text = evidence.row_context[key].text
         refs = proposed.trade_evidence
         label = evidence.rows[key].label.key
-        if len(set(refs)) != len(refs) or not set(refs).issubset(text) or proposed.trade and label not in refs:
-            raise ClassificationEvidenceError("invalid_trade_evidence")
+        unsupported = [ref for ref in dict.fromkeys(refs) if ref not in text]
+        if len(set(refs)) != len(refs) or unsupported or proposed.trade and label not in refs:
+            # An unsupported claim is never used: the row loses the model's trade and the operator decides.
+            rejected.append({
+                "row": key, "trade": proposed.trade, "evidence": refs, "unsupported_evidence": unsupported,
+                "missing_description_reference": bool(proposed.trade) and label not in refs,
+            })
+            sources[key] = proposed.model_copy(update={
+                "trade": None, "trade_evidence": [ref for ref in dict.fromkeys(refs) if ref in text],
+            })
+    if rejected:
+        logger.warning("Classification proposal evidence rejected: %s", rejected)
 
     with localcontext() as context:
         context.prec = 256
-        return ClassificationRun(evidence, decisions, identity).classify(sources)
+        report = ClassificationRun(evidence, decisions, identity).classify(sources)
+    report["rejected_model_evidence"] = rejected
+    return report
 
 
 class ClassificationRun:

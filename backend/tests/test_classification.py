@@ -81,14 +81,8 @@ def test_explicit_misclassification_requires_review(workbook_with, description, 
     assert ready["assignments"][0]["trade_origin"] == "operator_confirmed"
 
 
-@pytest.mark.parametrize(
-    "case,code", [
-        ("duplicated", "proposal_coverage_mismatch"), ("missing", "proposal_coverage_mismatch"),
-        ("invented", "proposal_coverage_mismatch"), ("false_evidence", "invalid_trade_evidence"),
-        ("other_row_evidence", "invalid_trade_evidence"),
-    ],
-)
-def test_mechanical_checks_reject_bad_coverage_and_references(workbook_with, case, code):
+@pytest.mark.parametrize("case", ["duplicated", "missing", "invented"])
+def test_mechanical_checks_reject_bad_coverage(workbook_with, case):
     evidence = reconciled(evidence_for(workbook_with, [
         ("Temporary hoarding", "10", None), ("Adjustment", "-3", None), ("Zero item", "0", None),
         ("Project Total ex GST", "7", "SUM(D4:D6)"),
@@ -98,15 +92,61 @@ def test_mechanical_checks_reject_bad_coverage_and_references(workbook_with, cas
         rows[1] = rows[0]
     elif case == "missing":
         rows.pop()
-    elif case == "invented":
-        rows[1]["row"] = f"{SHEET}!D7"
-    elif case == "false_evidence":
-        rows[0]["trade_evidence"].append(f"{SHEET}!Z99")
     else:
-        rows[0]["trade_evidence"].append(f"{SHEET}!A5")
+        rows[1]["row"] = f"{SHEET}!D7"
     with pytest.raises(ClassificationEvidenceError) as error:
         build_classification(evidence, Proposal.model_validate({"rows": rows}), {}, "proposal")
-    assert error.value.code == code
+    assert error.value.code == "proposal_coverage_mismatch"
+
+
+@pytest.mark.parametrize("case", ["false_evidence", "other_row_evidence", "repeated_evidence", "no_description"])
+def test_unsupported_trade_evidence_becomes_an_operator_question(workbook_with, case):
+    evidence = reconciled(evidence_for(workbook_with, [
+        ("Temporary hoarding", "10", None), ("Adjustment", "-3", None), ("Zero item", "0", None),
+        ("Project Total ex GST", "7", "SUM(D4:D6)"),
+    ]))
+    rows = proposal_for(evidence).model_dump()["rows"]
+    if case == "false_evidence":
+        rows[0]["trade_evidence"].append(f"{SHEET}!Z99")
+    elif case == "other_row_evidence":
+        rows[0]["trade_evidence"].append(f"{SHEET}!A5")
+    elif case == "repeated_evidence":
+        rows[0]["trade_evidence"].append(f"{SHEET}!A4")
+    else:
+        rows[0]["trade_evidence"] = []
+    proposal = Proposal.model_validate({"rows": rows})
+    blocked = build_classification(evidence, proposal, {}, "proposal")
+    question, = blocked["questions"]
+    rejected, = blocked["rejected_model_evidence"]
+    assert blocked["status"] == "blocked"
+    assert question["kind"] == "trade" and question["row"] == f"{SHEET}!D4"
+    assert question["evidence"] == [f"{SHEET}!A4"]
+    assert rejected["row"] == f"{SHEET}!D4" and rejected["trade"] == "Other"
+    assert rejected["missing_description_reference"] is (case == "no_description")
+    assert [item["trade"] for item in blocked["assignments"]] == ["Other", "Other"]
+    ready = build_classification(evidence, proposal, {question["key"]: {"answer": "Other"}}, "proposal")
+    assert ready["status"] == "ready_for_allocation"
+    assert ready["assignments"][0]["trade_origin"] == "operator_confirmed"
+
+
+def test_rows_may_cite_every_enclosing_group_heading(workbook_with):
+    evidence = reconciled(evidence_for(workbook_with, [
+        ("Partition", "30", "D5+D8"),
+        ("G1", "10", "D6+D7"),
+        ("Wall type A", "4", None),
+        ("Wall type B", "6", None),
+        ("G2", "20", "D9"),
+        ("Glazed wall", "20", None),
+        ("Project Total ex GST", "30", "D4"),
+    ]))
+    context = evidence.row_context[f"{SHEET}!D9"].text
+    assert {f"{SHEET}!A9", f"{SHEET}!A8", f"{SHEET}!A4"} <= context.keys()
+    proposal = proposal_for(evidence, {
+        f"{SHEET}!D9": {"trade": "Glazing", "trade_evidence": [f"{SHEET}!A9", f"{SHEET}!A4"]},
+    })
+    output = build_classification(evidence, proposal, {}, "proposal")
+    assert output["rejected_model_evidence"] == []
+    assert output["status"] == "ready_for_allocation"
 
 
 def component_workbook(

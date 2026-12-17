@@ -133,9 +133,23 @@ class ClassificationEvidence:
             ref: cell["text"].strip() for ref, cell in self.workbook.cells.items()
             if cell.get("text") and cell["text"].strip() and not cell.get("formula")
         }
+        # Each child of a traced group points at that group, so a row can cite every enclosing heading.
+        self.parents = {
+            Reference.from_dict(child["reference"]): Reference.from_dict(group["reference"])
+            for group in report["hierarchy"] for child in group["children"]
+        }
         self.row_context: dict[str, RowEvidence] = {}
         self.notes = []
         self._index(extraction)
+
+    def ancestor_labels(self, parent: Reference | None) -> list[Reference]:
+        labels, seen = [], set()
+        while parent is not None and parent not in seen:
+            seen.add(parent)
+            if (label := self.workbook.row_for(parent).label) in self.text:
+                labels.append(label)
+            parent = self.parents.get(parent)
+        return labels
 
     def _index(self, extraction: dict):
         annotations = {
@@ -192,9 +206,8 @@ class ClassificationEvidence:
                     context = {ref.key: self.text[ref] for ref in [*labelled, *header_cells.values()]}
                     if area_heading:
                         context[area_heading[1].key] = self.text[area_heading[1]]
-                    parent_label = self.workbook.row_for(work.parent).label if work.parent else None
-                    if parent_label in self.text:
-                        context[parent_label.key] = self.text[parent_label]
+                    for label in self.ancestor_labels(work.parent):
+                        context[label.key] = self.text[label]
                     context[work.label.key] = work.description
                     self.row_context[work.reference.key] = RowEvidence(context, areas, cells, header_cells)
             for note in sheet.get("comments", []):
