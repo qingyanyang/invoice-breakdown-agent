@@ -587,9 +587,15 @@ A passing run reports `status: ready_for_internal_review` and
 `qa_mode: lightweight`. The stored run stays `blocked` for the delivery gate.
 It produces no candidate or preview, accepts no visual review, and
 `/delivery/download` is refused. Operators can review the
-`generated_awaiting_qa` workbook from `/workbook/download`. Slack replies
-with text only. It says lightweight checks passed but full Excel
-recalculation and visual QA were not performed, and it sends no file.
+`generated_awaiting_qa` workbook from `/workbook/download`. In Slack, the
+operator's DM receives that same workbook as an internal-review
+attachment named `…（内部审核-未认证）.xlsx`. It still carries the awaiting-QA
+label. The caption says lightweight checks passed, that the file is not
+certified and must not be forwarded to customers, and that full Excel
+recalculation and visual QA were not performed. Before sharing, Slack
+rechecks the exact revision, QA run and workbook checksum under the
+delivery guard. It shares the file once per run and never sends a
+delivery candidate or a delivery summary.
 
 Lightweight runs use their own `qa_version` (`lightweight-1`). The QA mode,
 version, and engine identity are part of the execution fingerprint, so

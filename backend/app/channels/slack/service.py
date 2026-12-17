@@ -26,8 +26,13 @@ GST = {"ex_gst": "excluding_gst", "inc_gst": "including_gst", None: "unknown"}
 INTERNAL_REVIEW = (
     "轻量 QA 检查已通过，仅供内部审核。此工作簿未经完整 QA 认证，不得作为正式交付文件。\n"
     "未执行：Excel 公式重新计算、基于重新计算的公式错误检测、PDF 预览渲染与覆盖率测量、视觉审核。\n"
-    "待 QA 工作簿（generated_awaiting_qa）可由授权操作员通过任务 API 下载。正式交付需要完整 QA。"
+    "附件为待 QA 工作簿（generated_awaiting_qa），公式结果未经重新计算，请勿转发给客户。正式交付需要完整 QA。"
 )
+INTERNAL_REVIEW_SUFFIX = "（内部审核-未认证）"
+FILE_STATUS = {
+    "final": "ready_for_delivery", "preview": "awaiting_visual_review",
+    "internal_review": qa_cases.INTERNAL_REVIEW_STATUS,
+}
 
 
 def parse_target(text):
@@ -249,10 +254,8 @@ class Conversation:
             await self.request_review(qa)
         elif qa["status"] == "ready_for_delivery":
             await self.deliver(qa)
-        elif qa["status"] == "ready_for_internal_review":
-            # Text only: lightweight output is never dispatched as a Slack file.
-            passed = ", ".join(name for name in LIGHTWEIGHT_CHECKS if qa["checks"][name]["status"] == "passed")
-            await self.tell(f"{INTERNAL_REVIEW}\n已通过：{passed}"[:2600])
+        elif qa["status"] == qa_cases.INTERNAL_REVIEW_STATUS:
+            await self.share_internal_review(qa)
         else:
             # Lightweight QA never performs the full-only checks; list only what it could act on.
             skipped = set(FULL_ONLY_CHECKS) if qa.get("qa_mode") == "lightweight" else {"owner_visual_review"}
@@ -268,12 +271,40 @@ class Conversation:
             "candidate_sha256": qa["candidate"]["sha256"], "preview_sha256": qa["preview"]["sha256"],
         }
 
+    def internal_review_identity(self, qa):
+        return {
+            "revision": self.revision, "expected_artifact_id": qa["artifact_id"], "expected_qa_id": qa["qa_id"],
+            "artifact_sha256": qa["artifact_sha256"],
+        }
+
     async def current_qa(self, identity, status):
         await self.current()
         qa = await self.workflow.run("qa", qa_cases.read_qa, self.task_id)
-        if qa["status"] != status or not qa.get("candidate") or not qa.get("preview") or self.qa_identity(qa) != identity:
+        if qa["status"] != status:
+            raise SlackError("stale_control")
+        if status == qa_cases.INTERNAL_REVIEW_STATUS:
+            if self.internal_review_identity(qa) != identity:
+                raise SlackError("stale_control")
+        elif not qa.get("candidate") or not qa.get("preview") or self.qa_identity(qa) != identity:
             raise SlackError("stale_control")
         return qa
+
+    async def share_internal_review(self, qa):
+        """Send the uncertified generated_awaiting_qa workbook to the operator's DM for internal review.
+
+        It is never a delivery: the file keeps its awaiting-QA label, is renamed as uncertified,
+        and is re-verified against the exact lightweight QA run before it is shared.
+        """
+        identity = self.internal_review_identity(qa)
+        file = await self.workflow.run("download", qa_cases.download_internal_review, self.task_id)
+        if sha256(file.data).hexdigest() != identity["artifact_sha256"]:
+            raise SlackError("stale_control")
+        stem = file.filename[:-5] if file.filename.lower().endswith(".xlsx") else ""
+        if not stem or any(char in stem for char in "/\\\r\n"):
+            stem = "Invoice Breakdown"
+        passed = ", ".join(name for name in LIGHTWEIGHT_CHECKS if qa["checks"][name]["status"] == "passed")
+        caption = f"{INTERNAL_REVIEW}\n已通过：{passed}"[:2600]
+        await self.publish_file("internal_review", identity, f"{stem}{INTERNAL_REVIEW_SUFFIX}.xlsx", file.data, caption)
 
     async def request_review(self, qa):
         identity = self.qa_identity(qa)
@@ -389,7 +420,7 @@ class Conversation:
         return fingerprint([self.store.thread_key, kind, identity])
 
     async def publish_file(self, kind, identity, name, content, caption):
-        status = "ready_for_delivery" if kind == "final" else "awaiting_visual_review"
+        status = FILE_STATUS[kind]
         key = self.file_key(kind, identity)
         await self.current_qa(identity, status)
         await self.slack.verify_dm(self.binding)

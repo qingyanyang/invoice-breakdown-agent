@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from hashlib import sha256
+from uuid import UUID, uuid4
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -33,7 +34,10 @@ from test_reconciliation import SOURCE
 from test_reconciliation_api import ALICE, FIXTURES, service, success
 from test_slack_dm import FakeSlack, drain, event, interaction, rows, signed, slack_demo  # noqa: F401
 from test_workbook_qa import start_delivery
-from app.channels.slack.tables import threads
+from app.channels.slack.tables import files as slack_file_receipts, threads
+from app.features.qa import release
+from app.features.qa.packages import REVIEW_TEXT
+from app.outcomes import FailureKind, UseCaseError
 
 SOURCE_BYTES = (FIXTURES / "reconciliation.xlsx").read_bytes()
 
@@ -258,31 +262,90 @@ async def test_lightweight_api_reports_internal_review_and_keeps_the_delivery_ga
         assert success(await client.get(qa_path, headers=ALICE)) == qa
 
 
+async def lightweight_slack_run(client, fake):
+    webhook = "/integrations/slack/events"
+    start = event("EvStart", file_id="FSOURCE", caption="breakdown target 282.54")
+    assert (await client.post(webhook, **signed(start))).status_code == 200
+    await drain(fake)
+    assert (await client.post(webhook, **signed(interaction(fake.button("ex_gst")), form=True))).status_code == 200
+    await drain(fake)
+    linked, = await rows(threads)
+    return linked
+
+
 @pytest.mark.anyio
-async def test_slack_reports_lightweight_review_as_uncertified_without_sending_files(
-    slack_demo, configured_skill, monkeypatch,  # noqa: F811
+@pytest.mark.parametrize("lose_response", [False, True], ids=["shared", "lost_share_response_confirmed"])
+async def test_slack_shares_lightweight_workbook_once_as_uncertified_internal_review(
+    slack_demo, configured_skill, monkeypatch, lose_response,  # noqa: F811
 ):
     monkeypatch.setattr(settings, "qa_mode", "lightweight")
     monkeypatch.setattr(classification_model, "propose", fixture_model)
     await setup_checkpoints(settings)
     fake = FakeSlack(slack_demo)
-    webhook = "/integrations/slack/events"
+    fake.lose_final_response = lose_response
+    fake.final_visibility = True
 
     async with service() as client:
         assert isinstance(main.app.state.qa_engine, LightweightQAEngine)
-        start = event("EvStart", file_id="FSOURCE", caption="breakdown target 282.54")
-        assert (await client.post(webhook, **signed(start))).status_code == 200
+        linked = await lightweight_slack_run(client, fake)
+        task = f"/tasks/{linked['task_id']}"
+        qa = success(await client.get(task + "/delivery/qa", headers=ALICE))
+        review = await client.get(task + "/workbook/download", headers=ALICE)
+        # Re-running the conversation must not share the file twice.
         await drain(fake)
-        assert (await client.post(webhook, **signed(interaction(fake.button("ex_gst")), form=True))).status_code == 200
-        await drain(fake)
-        linked, = await rows(threads)
-        qa = success(await client.get(f"/tasks/{linked['task_id']}/delivery/qa", headers=ALICE))
 
     assert qa["status"] == "ready_for_internal_review"
-    assert fake.staged == {}
+    file_id, = fake.staged
+    assert fake.staged[file_id].endswith("（内部审核-未认证）.xlsx")
+    assert fake.uploads[file_id] == review.content
+    assert sha256(fake.uploads[file_id]).hexdigest() == qa["artifact_sha256"]
+    assert list(fake.shared) == [file_id]
+    caption = fake.shared[file_id]["initial_comment"]
+    assert "仅供内部审核" in caption and "未经完整 QA 认证" in caption
+    assert "Excel 公式重新计算" in caption and "视觉审核" in caption and "请勿转发给客户" in caption
+    assert "已通过：" + ", ".join(LIGHTWEIGHT_CHECKS) in caption
+    # The shared file is the labelled review workbook, not a delivery candidate.
+    assert QABook(fake.uploads[file_id]).sheets[SUMMARY].cells["A2"]["text"] == REVIEW_TEXT
     texts = [message["text"] for message in fake.messages]
-    review, = [text for text in texts if "轻量 QA" in text]
-    assert "未经完整 QA 认证" in review and "Excel 公式重新计算" in review and "视觉审核" in review
-    assert "已通过：" + ", ".join(LIGHTWEIGHT_CHECKS) in review
     assert not any("QA 阻止交付" in text or "已通过 QA" in text for text in texts)
+    slack_files, = await rows(slack_file_receipts)
+    assert slack_files["state"] == "sent"
 
+
+@pytest.mark.anyio
+async def test_internal_review_file_is_refused_for_stale_or_full_qa(task_runtime, configured_skill, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(classification_model, "propose", fixture_model)
+    await setup_checkpoints(settings)
+    async with service() as client:
+        main.app.state.qa_engine = LightweightQAEngine()
+        task, artifact = await start_delivery(client, SOURCE_BYTES)
+        task_id = UUID(task.rsplit("/", 1)[-1])
+        payload = {**START, "expected_artifact_id": artifact["artifact_id"]}
+        qa = success(await client.post(task + "/delivery/qa", headers=ALICE, json=payload))
+        resources = main.app.state
+
+        file = await release.download_internal_review(task_id, resources, "alice")
+        assert sha256(file.data).hexdigest() == qa["artifact_sha256"] == artifact["sha256"]
+        assert file.workbook_status == "generated_awaiting_qa"
+        identity = {
+            "revision": qa["revision"], "expected_artifact_id": qa["artifact_id"],
+            "expected_qa_id": qa["qa_id"], "artifact_sha256": qa["artifact_sha256"],
+        }
+        await release.verify_dispatch(task_id, identity, release.INTERNAL_REVIEW_STATUS, resources, "alice")
+        for changed in ({"artifact_sha256": "0" * 64}, {"expected_qa_id": str(uuid4())}, {"revision": qa["revision"] + 1}):
+            with pytest.raises(UseCaseError):
+                await release.verify_dispatch(
+                    task_id, {**identity, **changed}, release.INTERNAL_REVIEW_STATUS, resources, "alice",
+                )
+        # Another operator cannot read the task's review file.
+        with pytest.raises(UseCaseError):
+            await release.download_internal_review(task_id, resources, "bob")
+
+        # Under full QA the current run is a blocked full run: no internal review file is available.
+        main.app.state.qa_engine = QAEngine("docker", None)
+        success(await client.post(task + "/delivery/qa", headers=ALICE, json=payload))
+        with pytest.raises(UseCaseError) as refused:
+            await release.download_internal_review(task_id, resources, "alice")
+        assert refused.value.kind == FailureKind.CONFLICT
+        with pytest.raises(UseCaseError):
+            await release.verify_dispatch(task_id, identity, release.INTERNAL_REVIEW_STATUS, resources, "alice")
