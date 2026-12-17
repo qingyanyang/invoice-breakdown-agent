@@ -70,14 +70,20 @@ def test_equal_and_opposite_untraced_rows_do_not_pass(workbook_with, blank_gap):
     ])
     report = reconcile(evidence, SOURCE, {})
     assert report["difference"] == "0.00" and report["status"] == "blocked"
-    assert report["working_scope_total"] is None
-    issue, = report["issues"]
-    assert issue["code"] == "untraced_source_rows"
-    assert issue["evidence"] == [
-        {"sheet": "Trade Summary", "cell": f"D{index}"}
-        for index in (first_omitted, first_omitted + 1)
-    ]
+    assert report["working_scope_total"] is None and report["issues"] == []
+    # The formula Total omits both rows. Their sum is zero, but only the operator can place them.
+    omitted = [f"Trade Summary!D{index}" for index in (first_omitted, first_omitted + 1)]
+    assert [question["key"] for question in report["questions"]] == [f"outside_total_row:{key}" for key in omitted]
+    assert all(question["options"] == ["excluded", "authorized_addition"] for question in report["questions"])
     assert [row["reference"]["cell"] for row in report["selected_rows"]] == ["D4"]
+
+    one = reconcile(evidence, SOURCE, {f"outside_total_row:{omitted[0]}": "excluded"})
+    assert one["status"] == "blocked" and [question["key"] for question in one["questions"]] == [
+        f"outside_total_row:{omitted[1]}",
+    ]
+    both = reconcile(evidence, SOURCE, {f"outside_total_row:{key}": "excluded" for key in omitted})
+    assert both["status"] == "ready_for_classification" and both["working_scope_total"] == "75.00"
+    assert [item["reason"] for item in both["outside_source_scope"]] == ["operator_confirmed_outside_total"] * 2
 
 
 def test_options_and_signed_scope_bridge(workbook_with):

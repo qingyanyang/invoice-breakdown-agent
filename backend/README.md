@@ -248,6 +248,30 @@ recorded separately from independent arithmetic. Formula caches retain
 their extraction verification status, and answers supply no substitute
 amounts for missing calculation evidence.
 
+Estimating exports such as Cubit use three further patterns:
+
+- **Subtotal markup.** A subtotal can be marked up as a whole by its own
+  Markup cell. Write it as `SUM(children)*(1+M)` for a fraction or
+  `SUM(children)*(1+M/100)` for a percentage. The formula states which. The
+  children must be in the subtotal's amount column. Each child keeps its
+  recorded `source_amount`. Its `contribution` carries the markup, with
+  `markup_treatment` `included` and a `group_markups` entry. The subtotal's
+  hierarchy entry records the markup and its factor. The saved subtotal must
+  still match its marked-up children.
+- **Footer labels.** Rows such as `Subtotal`, `Adjustment` and `Total` are
+  often labelled in a column between the description and the amount. A
+  referenced amount with an empty description takes the nearest text to its
+  left, past the description column. Mapped field columns such as Unit or
+  Rate are never labels.
+- **Rows outside every total.** A formula Total may trace exactly and still
+  leave a listed detail row unreferenced, such as a Feature item. Each such
+  row raises an `outside_total_row` question with the options `excluded` and
+  `authorized_addition`. An excluded row is recorded in
+  `outside_source_scope` with reason `operator_confirmed_outside_total`. An
+  authorized addition enters the working scope through the same rules as a
+  `scope.include` selection, including its GST basis. A flat literal table
+  still blocks on untraced rows.
+
 The report includes the reported Total, the independent total, the exact
 difference, and a cent-level difference of independent minus reported.
 Arithmetic uses Decimal at up to 256-digit precision. Round the two totals

@@ -128,7 +128,7 @@ def traced_source_amounts(recon: dict) -> dict[Reference, Decimal]:
         amounts[Reference.from_dict(group["reference"])] = sum(
             child["coefficient"] * amounts[Reference.from_dict(child["reference"])]
             for child in group["children"]
-        )
+        ) * Decimal(group["markup"]["factor"] if "markup" in group else 1)
     amounts[Reference.from_dict(recon["control"]["reference"])] = Decimal(recon["independently_calculated_total"])
     return amounts
 

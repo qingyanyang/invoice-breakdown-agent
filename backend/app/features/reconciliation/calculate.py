@@ -10,6 +10,7 @@ from app.features.reconciliation.evidence import (
     WorkbookEvidence,
     additive_references,
     explicitly_outside_total,
+    group_markup_recipe,
     markup_recipe,
     numeric,
     quantity_rate_recipe,
@@ -25,6 +26,9 @@ QUESTION_PROMPTS = {
     "source_inclusion": "Does the reported source control include this signed scope row?",
     "markup_treatment": "Does this recorded source amount already include the listed markup?",
     "scope_addition_gst_basis": "What GST basis applies to this outside-scope addition?",
+    "outside_total_row": (
+        "This source row is not included in the source Total. Exclude it, or add it as an authorized addition?"
+    ),
 }
 ISSUE_DETAILS = {
     "missing_source_control": "A final source Total could not be identified.",
@@ -124,6 +128,30 @@ class Reconciliation:
         self.check_reported(row.amount, amount)
         return amount
 
+    def group_markup(self, row: SourceRow, formula: str) -> dict | None:
+        """A subtotal marked up as a whole by its own Markup cell, e.g. ``SUM(L82:L84)*(1+K81/100)``."""
+        recipe = group_markup_recipe(formula, row.amount.sheet)
+        if recipe is None:
+            return None
+        children, markup_ref, percent = recipe
+        column = row.amount.cell.rstrip("0123456789")
+        # Children share the subtotal's amount column; a base or rate cell is a row-level recipe.
+        if markup_ref != row.fields.get("markup") or any(
+            child.sheet != row.amount.sheet or child.cell.rstrip("0123456789") != column for child, _ in children
+        ):
+            return None
+        rate = self.literal(markup_ref)
+        if rate is None:
+            return None
+        factor = 1 + (rate / 100 if percent else rate)
+        return {
+            "children": children, "reference": markup_ref, "factor": factor,
+            "evidence": {
+                "reference": markup_ref.evidence(), "rate": amount_text(rate),
+                "basis": "percent" if percent else "fraction", "factor": amount_text(factor),
+            },
+        }
+
     def literal_markup(self, row: SourceRow, amount: Decimal) -> tuple[str | None, list[Reference]]:
         fields = row.fields
         markup_ref = fields.get("markup")
@@ -184,10 +212,16 @@ class Reconciliation:
 
     def select_leaf(
         self, row: SourceRow, sign: int, parent: Reference | None, reason: str,
-        inherited_scope: str | None = None,
+        inherited_scope: str | None = None, markups: tuple[dict, ...] = (),
     ) -> Decimal | None:
         amount, markup, inputs = self.leaf(row)
-        contribution = None if amount is None else sign * amount
+        factor = prod((item["factor"] for item in markups), start=Decimal(1))
+        contribution = None if amount is None else sign * amount * factor
+        if markups:
+            # The contribution carries its subtotal's markup; the source amount stays as recorded.
+            inputs = [*inputs, *(item["reference"] for item in markups)]
+            if markup in {"not_stated", "zero", "included"}:
+                markup = "included"
         self.selected[row.amount] = {
             "reference": row.amount.evidence(), "description": row.description,
             "description_reference": row.label.evidence() if row.label else None,
@@ -196,11 +230,13 @@ class Reconciliation:
             "coefficient": sign, "contribution": amount_text(contribution),
             "markup_treatment": markup, "markup_evidence": [ref.evidence() for ref in inputs],
         }
+        if markups:
+            self.selected[row.amount]["group_markups"] = [item["evidence"] for item in markups]
         return contribution
 
     def trace(
         self, ref: Reference, sign: int = 1, parent: Reference | None = None,
-        depth: int = 0, inherited_scope: str | None = None,
+        depth: int = 0, inherited_scope: str | None = None, markups: tuple[dict, ...] = (),
     ) -> Decimal | None:
         if ref in self.visited or depth > 64 or len(self.visited) >= MAX_REFERENCES:
             self.issue("non_overlapping_hierarchy_unresolved", [ref])
@@ -211,21 +247,30 @@ class Reconciliation:
         formula = cell.get("formula")
         expression = formula.get("text") if formula else None
         children = additive_references(expression, ref.sheet) if expression else None
+        own_markup = self.group_markup(row, expression) if children is None and expression else None
+        if own_markup is not None:
+            children = own_markup["children"]
         if children is not None:
-            self.groups.append({
+            group = {
                 "reference": ref.evidence(),
                 "children": [{"reference": child.evidence(), "coefficient": child_sign} for child, child_sign in children],
-            })
+            }
+            if own_markup is not None:
+                group["markup"] = own_markup["evidence"]
+            self.groups.append(group)
             scope = row.scope_kind or inherited_scope
+            inner = (*markups, own_markup) if own_markup is not None else markups
             values = [
-                self.trace(child, sign * child_sign, ref, depth + 1, scope)
+                self.trace(child, sign * child_sign, ref, depth + 1, scope, inner)
                 for child, child_sign in children
             ]
             if any(value is None for value in values):
                 return None
             total = sum(values, Decimal(0))
             if parent is not None:
-                self.check_reported(ref, sign * total)
+                # Contributions carry enclosing subtotals' markup; this cell records only its own.
+                inherited = prod((item["factor"] for item in markups), start=Decimal(1))
+                self.check_reported(ref, sign * total / inherited)
             return total
         if parent is None or total_kind(row.description, row.amount.sheet) in {"subtotal", "total", "project"}:
             self.issue("unsupported_calculation_evidence" if formula else "unresolved_hierarchy", [ref])
@@ -233,7 +278,7 @@ class Reconciliation:
         if row.label is None:
             self.issue("unlabelled_contributing_amount", [ref])
             return None
-        return self.select_leaf(row, sign, parent, "source_formula", inherited_scope)
+        return self.select_leaf(row, sign, parent, "source_formula", inherited_scope, markups)
 
     def trace_literal_total(
         self, control: SourceRow, source_rows: list[SourceRow],
@@ -292,6 +337,21 @@ class Reconciliation:
                     "scope_kind": row.scope_kind,
                     "reason": "not_referenced_by_source_total" if declared else omitted[row.amount],
                 })
+            elif not row.scope_kind and declared:
+                # The traced formula total does not reference this row. Only the operator can say
+                # whether it is outside the job or an authorized addition to it.
+                answer = self.ask(
+                    "outside_total_row", row.amount, ["excluded", "authorized_addition"],
+                    [row.amount.evidence(), *([row.label.evidence()] if row.label else [])],
+                )
+                if answer is not None:
+                    outside.append({
+                        "reference": row.amount.evidence(), "description": row.description, "scope_kind": None,
+                        "reason": (
+                            "operator_confirmed_outside_total" if answer == "excluded"
+                            else "operator_authorized_addition"
+                        ),
+                    })
             elif not row.scope_kind:
                 untraced.append(row.amount)
         if untraced:
@@ -385,7 +445,11 @@ class Reconciliation:
                     "reason": "base_scope_only" if base_only else "operator_authorized_exclusion",
                 })
 
-        for key in scope["include"]:
+        authorized = [
+            key for key, item in outside_rows.items()
+            if item["reason"] == "operator_authorized_addition" and key not in scope["include"]
+        ]
+        for key in [*scope["include"], *authorized]:
             if key in selected and scope["mode"] != "base_only":
                 continue
             candidate = outside_rows.get(key)
