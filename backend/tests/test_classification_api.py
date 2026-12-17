@@ -247,7 +247,14 @@ async def test_model_failure_is_persisted_and_retryable(task_runtime, configured
         failed_record = success(await client.get(path, headers=ALICE))
         assert failed_record["status"] == "failed"
         assert failed_record["report"]["rule_context"]["primary_verified"] is True
-        assert {name: value for name, value in failed_record["report"].items() if name != "rule_context"} == {
+        report = {name: value for name, value in failed_record["report"].items() if name != "rule_context"}
+        provider_error = report.pop("provider_error")
+        assert provider_error == {
+            "kind": "invalid_response", "finish_reason": "stop", "content_length": None,
+            "content_sha256": None, "validation_errors": None,
+            "message": "Model response failed the proposal contract",
+        }
+        assert report == {
             "status": "failed", "error": "invalid_model_proposal", "questions": [], "assignments": [],
             "supplementary_rules": {"status": "not_configured", "version": None, "sha256": None, "sections": []},
         }
